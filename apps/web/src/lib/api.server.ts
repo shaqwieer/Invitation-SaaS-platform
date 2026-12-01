@@ -77,6 +77,11 @@ export const FALLBACK_BRANDING: PublicBranding = {
   logoMark: 'ي',
   logoUrl: null,
   customDesignPriceHalalas: 19_900,
+  // No contacts: they belong to one operator, and this fallback is compiled
+  // into every deployment. During an API blip the footer column just hides.
+  contactWhatsapp: null,
+  contactInstagram: null,
+  contactEmail: null,
 };
 
 export async function fetchBranding(): Promise<PublicBranding> {

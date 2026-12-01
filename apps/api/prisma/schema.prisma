@@ -772,6 +772,19 @@ model PlatformSettings {
   /// starting point.
   customDesignPriceHalalas Int @default(19900)
 
+  /// How a visitor reaches the operator, printed in the landing page footer.
+  ///
+  /// Nullable with no default, unlike the brand fields above: every deployment
+  /// shares this schema, and a shipped default would print one operator's
+  /// WhatsApp number on another operator's site. A null hides that line, and
+  /// all three null hides the footer column.
+  ///
+  /// WhatsApp is kept as typed («+966 55 800 4781») and the wa.me link is
+  /// derived from its digits; Instagram is the bare handle, no URL or «@».
+  contactWhatsapp  String?
+  contactInstagram String?
+  contactEmail     String?
+
   /// The logo lives in the database, not on disk.
   ///
   /// A file on a container filesystem disappears on the next deploy unless a

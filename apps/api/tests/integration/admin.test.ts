@@ -361,6 +361,74 @@ describe('catalogue', () => {
   });
 });
 
+describe('contact details', () => {
+  const BRAND = {
+    brandNameAr: 'يا هلا',
+    brandNameEn: 'Yahla',
+    taglineAr: '',
+    taglineEn: '',
+    logoMark: 'ي',
+  };
+
+  it('start empty, so a deployment shows no one else’s number', async () => {
+    const res = await request(app).get('/api/settings');
+
+    expect(res.status).toBe(200);
+    expect(res.body.branding.contactWhatsapp).toBeNull();
+    expect(res.body.branding.contactInstagram).toBeNull();
+    expect(res.body.branding.contactEmail).toBeNull();
+  });
+
+  it('are published once the operator saves them, and cleared by an empty field', async () => {
+    const saved = await request(app)
+      .put('/api/admin/settings')
+      .set(...admin.auth())
+      .send({
+        ...BRAND,
+        contactWhatsapp: '+966 55 800 4781',
+        contactInstagram: 'https://www.instagram.com/yahlainvite?avpt=aWN0aG41b2hueDQ4',
+        contactEmail: 'myahlainvite@gmail.com',
+      });
+    expect(saved.status).toBe(200);
+
+    const published = await request(app).get('/api/settings');
+    expect(published.body.branding).toMatchObject({
+      contactWhatsapp: '+966 55 800 4781',
+      contactInstagram: 'yahlainvite',
+      contactEmail: 'myahlainvite@gmail.com',
+    });
+
+    // A save that omits them (an older admin tab) must not wipe them.
+    await request(app)
+      .put('/api/admin/settings')
+      .set(...admin.auth())
+      .send(BRAND)
+      .expect(200);
+    expect((await request(app).get('/api/settings')).body.branding.contactEmail).toBe(
+      'myahlainvite@gmail.com',
+    );
+
+    await request(app)
+      .put('/api/admin/settings')
+      .set(...admin.auth())
+      .send({ ...BRAND, contactWhatsapp: '', contactInstagram: '', contactEmail: '' })
+      .expect(200);
+    const cleared = await request(app).get('/api/settings');
+    expect(cleared.body.branding.contactWhatsapp).toBeNull();
+    expect(cleared.body.branding.contactInstagram).toBeNull();
+    expect(cleared.body.branding.contactEmail).toBeNull();
+  });
+
+  it('refuses a number WhatsApp could not open', async () => {
+    const res = await request(app)
+      .put('/api/admin/settings')
+      .set(...admin.auth())
+      .send({ ...BRAND, contactWhatsapp: '12345' });
+
+    expect(res.status).toBe(422);
+  });
+});
+
 describe('stats', () => {
   it('counts the platform and its revenue', async () => {
     const event = await createEvent(host.user.id);

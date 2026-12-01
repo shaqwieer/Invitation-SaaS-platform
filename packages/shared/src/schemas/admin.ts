@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { eventStatusSchema, eventTypeSchema } from './event.js';
 import { passwordField } from './common.js';
+import { normalizePhone, toWhatsAppNumber } from '../phone.js';
 
 /**
  * Operator-facing management.
@@ -122,8 +123,62 @@ export const updateSettingsSchema = z.object({
    * request row.
    */
   customDesignPriceHalalas: z.number().int().min(0).max(10_000_000).default(19_900),
+  /*
+   * The footer's contact lines. Optional so a client that does not send them
+   * leaves them alone; an empty string clears one, and is stored as null so the
+   * footer has a single test for "not set".
+   */
+  contactWhatsapp: z
+    .preprocess(
+      blankToNull,
+      z
+        .string()
+        .trim()
+        .max(40)
+        .refine((value) => normalizePhone(value).ok, 'Not a mobile number')
+        .nullable(),
+    )
+    .optional(),
+  contactInstagram: z
+    .preprocess(
+      (value) => (typeof value === 'string' ? toInstagramHandle(value) || null : value),
+      z
+        .string()
+        .regex(/^[A-Za-z0-9._]{1,30}$/, 'Not an Instagram handle')
+        .nullable(),
+    )
+    .optional(),
+  contactEmail: z
+    .preprocess(blankToNull, z.string().trim().toLowerCase().email().max(254).nullable())
+    .optional(),
 });
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
+
+function blankToNull(value: unknown): unknown {
+  return typeof value === 'string' && value.trim() === '' ? null : value;
+}
+
+/**
+ * The bare handle from whatever the operator pasted.
+ *
+ * A link copied out of the Instagram app carries a tracking query
+ * (`?igsh=…`, `?avpt=…`) that identifies whoever shared it, so the profile URL
+ * is rebuilt from the handle rather than stored as given.
+ */
+export function toInstagramHandle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?instagram\.com\//i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/\/+$/, '')
+    .replace(/^@/, '');
+}
+
+/** The wa.me link for a stored contact number, or null if it no longer parses. */
+export function contactWhatsAppLink(stored: string): string | null {
+  const phone = normalizePhone(stored);
+  return phone.ok ? `https://wa.me/${toWhatsAppNumber(phone.e164)}` : null;
+}
 
 /**
  * The three published documents.
@@ -191,4 +246,9 @@ export interface PublicBranding {
   logoUrl: string | null;
   /** Advertised "from" price for a custom design, in halalas. */
   customDesignPriceHalalas: number;
+  /** As the operator typed it. Null hides the line in the footer. */
+  contactWhatsapp: string | null;
+  /** The bare handle — no URL, no «@». */
+  contactInstagram: string | null;
+  contactEmail: string | null;
 }

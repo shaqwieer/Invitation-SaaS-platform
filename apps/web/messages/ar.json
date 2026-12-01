@@ -577,6 +577,11 @@
 
   "branding.designPrice": "سعر التصميم الخاص (ر.س)",
   "branding.designPriceHint": "السعر المعروض قبل الاتفاق. السعر الفعلي يُحدَّد لكل طلب على حدة.",
+  "branding.contactTitle": "بيانات التواصل",
+  "branding.contactHint": "تظهر في أسفل الصفحة الرئيسية. اترك الخانة فاضية لإخفائها.",
+  "branding.whatsapp": "رقم الواتساب",
+  "branding.instagram": "حساب انستقرام (الاسم أو الرابط)",
+  "branding.email": "البريد الإلكتروني",
 
 
   "dash.awaitingDelegate": "منها {count} بانتظار من يوزّعها",
@@ -685,6 +690,10 @@
   "event.venueMapUrlHint": "الصق رابط الموقع من خرائط قوقل، ليفتح الضيف المكان مباشرة بدل البحث عن الاسم.",
   "land.discountOff": "خصم {percent}٪",
   "land.footerLegal": "القانوني",
+  "land.footerContact": "تواصل معنا",
+  "land.contactWhatsapp": "واتساب",
+  "land.contactInstagram": "انستقرام",
+  "land.contactEmail": "البريد",
   "legal.adminBody": "النص المنشور في صفحات ‎/legal‎ والمرتبط في تذييل الموقع وصفحة الدفع. يُحفظ كل مستند على حدة.",
   "legal.adminTitle": "الشروط والخصوصية والاسترجاع",
   "legal.backHome": "الرئيسية",

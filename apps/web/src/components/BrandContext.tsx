@@ -24,6 +24,9 @@ const FALLBACK: PublicBranding = {
   logoMark: 'ي',
   logoUrl: null,
   customDesignPriceHalalas: 19_900,
+  contactWhatsapp: null,
+  contactInstagram: null,
+  contactEmail: null,
 };
 
 const BrandCtx = createContext<PublicBranding>(FALLBACK);

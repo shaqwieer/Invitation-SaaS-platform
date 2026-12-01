@@ -1762,6 +1762,10 @@ function BrandingPanel({
         taglineEn: form.taglineEn,
         logoMark: form.logoMark,
         customDesignPriceHalalas: form.customDesignPriceHalalas,
+        // '' clears a line; the API stores it as null.
+        contactWhatsapp: form.contactWhatsapp ?? '',
+        contactInstagram: form.contactInstagram ?? '',
+        contactEmail: form.contactEmail ?? '',
       }),
     });
     setBusy(false);
@@ -1877,6 +1881,53 @@ function BrandingPanel({
           />
           <span className="text-[12.5px] text-ink-light">{t('branding.designPriceHint')}</span>
         </label>
+
+        {/* Printed in the landing page footer; an empty field hides its line. */}
+        <div className="flex flex-col gap-4 border-t border-line-soft pt-5">
+          <div className="flex flex-col gap-1">
+            <span className="text-[13.5px] font-medium text-[#3D4741]">
+              {t('branding.contactTitle')}
+            </span>
+            <span className="text-[12.5px] text-ink-light">{t('branding.contactHint')}</span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="flex flex-col gap-2">
+              <span className="text-[13.5px] font-medium text-[#3D4741]">
+                {t('branding.whatsapp')}
+              </span>
+              <input
+                dir="ltr"
+                inputMode="tel"
+                placeholder="+966 5X XXX XXXX"
+                className={`${field} ltr-nums`}
+                value={form.contactWhatsapp ?? ''}
+                onChange={(e) => set('contactWhatsapp', e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-2">
+              <span className="text-[13.5px] font-medium text-[#3D4741]">
+                {t('branding.instagram')}
+              </span>
+              <input
+                dir="ltr"
+                placeholder="@handle"
+                className={field}
+                value={form.contactInstagram ?? ''}
+                onChange={(e) => set('contactInstagram', e.target.value)}
+              />
+            </label>
+          </div>
+          <label className="flex flex-col gap-2">
+            <span className="text-[13.5px] font-medium text-[#3D4741]">{t('branding.email')}</span>
+            <input
+              dir="ltr"
+              type="email"
+              className={field}
+              value={form.contactEmail ?? ''}
+              onChange={(e) => set('contactEmail', e.target.value)}
+            />
+          </label>
+        </div>
 
         <div className="flex flex-col gap-2 border-t border-line-soft pt-5">
           <span className="text-[13.5px] font-medium text-[#3D4741]">{t('branding.logo')}</span>

@@ -577,6 +577,11 @@
 
   "branding.designPrice": "Custom design price (SAR)",
   "branding.designPriceHint": "The advertised figure. The real price is quoted per request.",
+  "branding.contactTitle": "Contact details",
+  "branding.contactHint": "Shown at the foot of the landing page. Leave a field empty to hide it.",
+  "branding.whatsapp": "WhatsApp number",
+  "branding.instagram": "Instagram account (handle or link)",
+  "branding.email": "Email",
 
 
   "dash.awaitingDelegate": "{count} of them wait on whoever is distributing",
@@ -685,6 +690,10 @@
   "event.venueMapUrlHint": "Paste the Google Maps link so guests open the exact place instead of searching the name.",
   "land.discountOff": "{percent}% off",
   "land.footerLegal": "Legal",
+  "land.footerContact": "Contact us",
+  "land.contactWhatsapp": "WhatsApp",
+  "land.contactInstagram": "Instagram",
+  "land.contactEmail": "Email",
   "legal.adminBody": "The text published at /legal and linked from the site footer and the checkout. Each document is saved on its own.",
   "legal.adminTitle": "Terms, privacy and refunds",
   "legal.backHome": "Home",

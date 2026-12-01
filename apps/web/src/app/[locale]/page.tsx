@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { toArabicIndicDigits } from '@da3wa/shared';
+import { contactWhatsAppLink, toArabicIndicDigits } from '@da3wa/shared';
 import { fetchBranding, fetchLegalLinks, fetchPackages } from '@/lib/api.server';
 import { DemoInviteForm } from '@/components/DemoInviteForm';
 import { Logo } from '@/components/Logo';
@@ -42,6 +42,35 @@ export default async function LandingPage({ params }: { params: { locale: string
   ]);
   const tagline = locale === 'ar' ? branding.taglineAr : branding.taglineEn;
   const other = locale === 'ar' ? 'en' : 'ar';
+
+  // Each contact line only when the operator set it. The values are per
+  // deployment (Admin → Branding), so a site that has none shows no column.
+  const contacts: { key: string; label: string; value: string; href: string }[] = [];
+  const whatsappHref = branding.contactWhatsapp && contactWhatsAppLink(branding.contactWhatsapp);
+  if (branding.contactWhatsapp && whatsappHref) {
+    contacts.push({
+      key: 'whatsapp',
+      label: tr('land.contactWhatsapp'),
+      value: branding.contactWhatsapp,
+      href: whatsappHref,
+    });
+  }
+  if (branding.contactInstagram) {
+    contacts.push({
+      key: 'instagram',
+      label: tr('land.contactInstagram'),
+      value: `@${branding.contactInstagram}`,
+      href: `https://www.instagram.com/${branding.contactInstagram}`,
+    });
+  }
+  if (branding.contactEmail) {
+    contacts.push({
+      key: 'email',
+      label: tr('land.contactEmail'),
+      value: branding.contactEmail,
+      href: `mailto:${branding.contactEmail}`,
+    });
+  }
 
   const steps = [1, 2, 3].map((index) => ({
     index,
@@ -375,6 +404,29 @@ export default async function LandingPage({ params }: { params: { locale: string
                 >
                   {doc.title}
                 </Link>
+              ))}
+            </div>
+          )}
+
+          {contacts.length > 0 && (
+            <div className="flex flex-col gap-2.5">
+              <span className="text-[12.5px] font-medium text-ink-light">
+                {tr('land.footerContact')}
+              </span>
+              {contacts.map((contact) => (
+                <a
+                  key={contact.key}
+                  href={contact.href}
+                  {...(contact.key === 'email'
+                    ? {}
+                    : { target: '_blank', rel: 'noopener noreferrer' })}
+                  className="flex items-baseline gap-2 text-[13.5px] text-ink-muted hover:text-ink"
+                >
+                  <span className="text-[12.5px] text-ink-light">{contact.label}</span>
+                  {/* Latin digits, left to right: a number in Arabic-Indic
+                      digits cannot be copied into a dialer. */}
+                  <span className="ltr-nums">{contact.value}</span>
+                </a>
               ))}
             </div>
           )}

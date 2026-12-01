@@ -36,6 +36,9 @@ export function toPublicBranding(settings: {
   logoMime: string | null;
   logoVersion: number;
   customDesignPriceHalalas: number;
+  contactWhatsapp: string | null;
+  contactInstagram: string | null;
+  contactEmail: string | null;
 }): PublicBranding {
   return {
     brandNameAr: settings.brandNameAr,
@@ -45,6 +48,9 @@ export function toPublicBranding(settings: {
     logoMark: settings.logoMark,
     logoUrl: settings.logoMime ? `/api/settings/logo?v=${settings.logoVersion}` : null,
     customDesignPriceHalalas: settings.customDesignPriceHalalas,
+    contactWhatsapp: settings.contactWhatsapp,
+    contactInstagram: settings.contactInstagram,
+    contactEmail: settings.contactEmail,
   };
 }
 
