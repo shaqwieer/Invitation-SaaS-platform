@@ -160,12 +160,13 @@ export async function createOrder(
    * picks «تصميم خاص» on the card page of a live event, and the order that
    * follows carries the design alone. Without it the only way to pay for the
    * design would be to buy the same package a second time.
+   *
+   * The event's own `packageId` is the test, not a PAID order: a host cannot set
+   * it, so it is there only because settlement put it there or because an
+   * operator activated the event by hand (a bank transfer, a comped event) — and
+   * the second case has no order behind it, yet must not be billed the package.
    */
-  const packageAlreadyPaid =
-    event.packageId === pkg.id &&
-    (await prisma.order.count({
-      where: { eventId: event.id, packageId: pkg.id, status: 'PAID' },
-    })) > 0;
+  const packageAlreadyPaid = event.packageId === pkg.id;
 
   const lineItems: OrderLineItem[] = [
     ...(packageAlreadyPaid

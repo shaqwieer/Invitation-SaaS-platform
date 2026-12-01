@@ -336,6 +336,31 @@ describe('custom design at a fixed price', () => {
     expect(designOnly.body.order.subtotalHalalas).toBe(DESIGN_PRICE);
   });
 
+  it('bills only the design on an event the operator activated by hand', async () => {
+    const pkg = await seedPackage();
+
+    // Activated from the admin panel — a package, but no order behind it.
+    await request(app)
+      .patch(`/api/admin/events/${event.id}`)
+      .set(...admin.auth())
+      .send({ packageId: pkg.id })
+      .expect(200);
+
+    await request(app)
+      .post(`/api/events/${event.id}/design-request`)
+      .set(...host.auth())
+      .send({ notes: 'تصميم بعد التفعيل' })
+      .expect(201);
+
+    const order = await request(app)
+      .post('/api/orders')
+      .set(...host.auth())
+      .send({ eventId: event.id, packageId: pkg.id })
+      .expect(201);
+
+    expect(order.body.order.subtotalHalalas).toBe(DESIGN_PRICE);
+  });
+
   it('will not let the host cancel a design they already paid for', async () => {
     const created = await request(app)
       .post(`/api/events/${event.id}/design-request`)
