@@ -29,7 +29,15 @@ import {
   type ToastMessage,
 } from '@/components/ui';
 import { DEFAULT_LOCALE, isLocale, translator, type AppLocale } from '@/lib/i18n';
-import { EVENT_TYPES, EVENT_STATUSES, normaliseUrl, toLocalInput, toIso } from '@/lib/eventForm';
+import {
+  EVENT_TYPES,
+  EVENT_STATUSES,
+  normaliseUrl,
+  parseCount,
+  toLocalInput,
+  toIso,
+} from '@/lib/eventForm';
+import { apiErrorMessage } from '@/lib/api';
 
 export default function EventSettingsPage() {
   const params = useParams<{ locale: string; eventId: string }>();
@@ -65,10 +73,9 @@ export default function EventSettingsPage() {
 
         if (!res.ok) {
           const body = await res.json().catch(() => null);
-          setToast({
-            tone: 'error',
-            text: body?.error?.details?.messageAr ?? t('common.genericError'),
-          });
+          // The field and the reason — a bare «تعذّر» left hosts guessing which
+          // of twelve fields was wrong.
+          setToast({ tone: 'error', text: apiErrorMessage(body, t('common.genericError')) });
           return false;
         }
 
@@ -133,12 +140,28 @@ export default function EventSettingsPage() {
             />
           </Field>
 
-          <Field label={t('event.endsAt')}>
-            <Input
-              type="datetime-local"
-              value={toLocalInput(form.endsAt)}
-              onChange={(e) => set('endsAt', toIso(e.target.value))}
-            />
+          <Field
+            label={t('event.endsAt')}
+            hint={t('event.endsAtHint')}
+            error={
+              form.endsAt && new Date(form.endsAt).getTime() <= new Date(form.startsAt).getTime()
+                ? t('event.err.endsBeforeStart')
+                : undefined
+            }
+          >
+            <div className="flex gap-2">
+              <Input
+                type="datetime-local"
+                value={toLocalInput(form.endsAt)}
+                min={toLocalInput(form.startsAt)}
+                onChange={(e) => set('endsAt', toIso(e.target.value))}
+              />
+              {form.endsAt && (
+                <Button type="button" variant="secondary" size="sm" onClick={() => set('endsAt', null)}>
+                  {t('common.clear')}
+                </Button>
+              )}
+            </div>
           </Field>
 
           <Field label={t('event.hostName')} required>
@@ -165,7 +188,12 @@ export default function EventSettingsPage() {
               min={0}
               max={20}
               value={form.defaultCompanionsAllowed}
-              onChange={(e) => set('defaultCompanionsAllowed', Number(e.target.value))}
+              onChange={(e) => {
+                // Clamped to what the server accepts, and Arabic digits read as
+                // digits rather than NaN.
+                const count = Math.trunc(parseCount(e.target.value));
+                set('defaultCompanionsAllowed', Number.isFinite(count) ? Math.min(20, Math.max(0, count)) : 0);
+              }}
             />
           </Field>
         </div>

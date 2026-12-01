@@ -81,6 +81,7 @@ function sampleInvitation(locale: AppLocale, artworkUrl: string | null): PublicI
       customCardUrl: null,
       templateKey: null,
       cardArtworkUrl: artworkUrl,
+      qrBackgroundUrl: null,
       rsvpDeadline: null,
       sectionMode: 'SINGLE',
     },

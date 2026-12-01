@@ -250,10 +250,6 @@ export default function CheckoutPage() {
               </p>
             )}
 
-            <p className="rounded-xl bg-surface-sand px-4 py-3 text-[13px] text-ink-muted">
-              {t('checkout.stubNotice')}
-            </p>
-
             <button
               onClick={pay}
               disabled={paying}

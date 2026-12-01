@@ -85,6 +85,14 @@ export interface PublicInvitation {
      * Null means no artwork: the card is the message alone, in `cardColor`.
      */
     cardArtworkUrl: string | null;
+    /**
+     * The host's backdrop for the door pass, or null for the plain one.
+     *
+     * Only ever drawn *around* the QR, never under it: the code itself stays on
+     * a white tile with its quiet zone, because a scanner in a dim hall reading
+     * dark modules over a photograph is how a guest gets stuck at the door.
+     */
+    qrBackgroundUrl: string | null;
     rsvpDeadline: string | null;
     sectionMode: string;
   };

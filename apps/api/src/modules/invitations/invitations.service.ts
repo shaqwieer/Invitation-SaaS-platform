@@ -1,10 +1,16 @@
 import type { Event, Guest, Invitation } from '@prisma/client';
-import { buildInviteLink, guestDisplayName, type InviteLink } from '@da3wa/shared';
+import {
+  buildInviteLink,
+  guestDisplayName,
+  reminderTemplate,
+  type InviteLink,
+  type ReminderAudience,
+} from '@da3wa/shared';
 import { prisma } from '../../lib/prisma.js';
 import { audit } from '../../lib/audit.js';
 import { env } from '../../config/env.js';
 import { generateDisplayCode, generateInviteToken } from '../../lib/inviteToken.js';
-import { assertGuestQuota } from '../../lib/quota.js';
+import { assertEventPaid, assertGuestQuota } from '../../lib/quota.js';
 import { BadRequestError, NotFoundError } from '../../lib/errors.js';
 
 /**
@@ -220,6 +226,9 @@ export async function previewLink(
   guestId: string,
   locale: 'ar' | 'en' = 'ar',
 ): Promise<GuestInviteLink> {
+  // A preview is still a working link — copied by hand, it is a sent invitation.
+  await assertEventPaid(event.id);
+
   const guest = await prisma.guest.findFirst({ where: { id: guestId, eventId: event.id } });
   if (!guest) throw new NotFoundError('Guest not found', 'GUEST_NOT_FOUND');
 
@@ -231,4 +240,110 @@ export async function previewLink(
 
   const invitation = await ensureInvitation(guest);
   return linkFor(event, guest, invitation, locale);
+}
+
+/**
+ * The event's date as a reminder says it: «يوم الخميس، ١٥ يناير الساعة ٨:٣٠ م».
+ *
+ * Formatted in the event's own zone, not the server's — the API runs in UTC,
+ * and a 20:30 Riyadh wedding printed as 17:30 would send guests to an empty hall.
+ */
+export function reminderDate(startsAt: Date, timeZone: string, locale: 'ar' | 'en'): string {
+  const tag = locale === 'ar' ? 'ar-SA-u-ca-gregory-nu-arab' : 'en-GB';
+  const day = new Intl.DateTimeFormat(tag, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone,
+  }).format(startsAt);
+  const time = new Intl.DateTimeFormat(tag, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZone,
+  }).format(startsAt);
+
+  return locale === 'ar' ? `يوم ${day} الساعة ${time}` : `${day} at ${time}`;
+}
+
+export interface ReminderResult {
+  links: GuestInviteLink[];
+}
+
+/**
+ * «تذكير بالمناسبة» — a reminder for everyone in one audience.
+ *
+ * Built like a batch send — one `wa.me` link per guest, tapped by the host from
+ * their own WhatsApp — because that is the only channel this platform has. It
+ * cannot go out on its own at a set time: without the WhatsApp Business API
+ * nothing leaves a phone unless the phone's owner taps it.
+ *
+ * Only guests who already hold an invitation are reminded. A guest who was
+ * never sent one has nothing to be reminded *of*; their first message is the
+ * invitation itself.
+ */
+export async function prepareReminders(
+  event: Event,
+  audience: ReminderAudience,
+  actorId: string,
+  locale: 'ar' | 'en' = 'ar',
+): Promise<ReminderResult> {
+  await assertEventPaid(event.id);
+
+  const guests = await prisma.guest.findMany({
+    where: {
+      eventId: event.id,
+      phone: { not: null },
+      status: audience === 'CONFIRMED' ? 'CONFIRMED' : { in: ['SENT', 'OPENED'] },
+      invitation: { sentAt: { not: null } },
+    },
+    include: { invitation: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  const template = reminderTemplate(audience, locale);
+  const eventDate = reminderDate(event.startsAt, event.timezone, locale);
+
+  const links: GuestInviteLink[] = [];
+  for (const guest of guests) {
+    if (!isReachable(guest) || !guest.invitation) continue;
+    const name = guestDisplayName(guest.name, locale);
+    const link = buildInviteLink({
+      phone: guest.phone,
+      name,
+      token: guest.invitation.token,
+      template,
+      baseUrl: env().PUBLIC_WEB_URL,
+      extras: {
+        eventTitle: event.title,
+        hostName: event.hostName,
+        eventDate,
+        venue: event.venueName ?? undefined,
+      },
+    });
+    links.push({
+      ...link,
+      guestId: guest.id,
+      guestName: name,
+      phone: guest.phone,
+      token: guest.invitation.token,
+      displayCode: guest.invitation.displayCode,
+    });
+  }
+
+  if (links.length > 0) {
+    await prisma.invitation.updateMany({
+      where: { guestId: { in: links.map((link) => link.guestId) } },
+      data: { remindersSent: { increment: 1 }, lastReminderAt: new Date() },
+    });
+  }
+
+  await audit({
+    action: 'invitation.remind_batch',
+    actorId,
+    eventId: event.id,
+    meta: { audience, count: links.length },
+  });
+
+  return { links };
 }

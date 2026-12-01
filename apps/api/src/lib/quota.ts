@@ -1,5 +1,5 @@
 import { prisma } from './prisma.js';
-import { ConflictError, NotFoundError } from './errors.js';
+import { ConflictError, NotFoundError, PaymentRequiredError } from './errors.js';
 
 /**
  * Absolute ceiling, independent of any package.
@@ -70,13 +70,38 @@ export async function assertGuestCeiling(eventId: string, additional: number): P
 }
 
 /**
- * Enforce the package cap. Called before invitations go out.
+ * «ادفع أولًا» — an event with no package has not been paid for.
+ *
+ * The cap used to double as the payment check, and it failed open: with no
+ * package `cap` is null, null meant *uncapped*, and «تخطَّ الآن وادفع لاحقًا»
+ * therefore handed out unlimited sending for free. Paid now means a package is
+ * attached — which only settlement or an operator comping the event can do —
+ * or an operator granted headroom directly with `guestCapOverride`.
+ */
+function paymentRequired(): PaymentRequiredError {
+  return new PaymentRequiredError('This event has not been paid for', 'PAYMENT_REQUIRED', {
+    messageAr: 'أكمل الدفع لتفعيل المناسبة — بعدها تقدر ترسل الدعوات.',
+    messageEn: 'Complete payment to activate this event, then you can send invitations.',
+  });
+}
+
+/** Refuse anything that hands out a guest link until the event is paid for. */
+export async function assertEventPaid(eventId: string): Promise<GuestQuota> {
+  const quota = await getGuestQuota(eventId);
+  if (quota.cap === null) throw paymentRequired();
+  return quota;
+}
+
+/**
+ * Enforce payment and the package cap. Called before invitations go out.
  *
  * Exported now so phase 3's send path has exactly one place to call, rather
  * than reimplementing the rule next to the WhatsApp link builder.
  */
 export async function assertGuestQuota(eventId: string, additional = 0): Promise<GuestQuota> {
   const quota = await getGuestQuota(eventId, additional);
+
+  if (quota.cap === null) throw paymentRequired();
 
   if (quota.exceeded) {
     throw new ConflictError(

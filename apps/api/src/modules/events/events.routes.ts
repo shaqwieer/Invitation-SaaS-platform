@@ -135,6 +135,56 @@ export function createEventsRouter(limiters: RateLimiters): Router {
     },
   );
 
+  /**
+   * «خلفية الباركود» — upload the backdrop for the guest's door pass.
+   *
+   * Same limits as the card artwork, for the same reasons. The QR itself is
+   * never drawn on top of it without its white tile, so any picture is safe to
+   * accept here — the scanner never has to read through it.
+   */
+  router.post(
+    '/:eventId/qr-background',
+    requireEventOwner(),
+    cardUpload.single('file'),
+    async (req, res, next) => {
+      try {
+        if (!req.file) {
+          throw new BadRequestError('Upload a PNG, JPEG or WebP under 3 MB', 'QR_BACKGROUND_INVALID');
+        }
+
+        const event = await prisma.event.update({
+          where: { id: req.event!.id },
+          data: {
+            qrBackgroundData: new Uint8Array(req.file.buffer),
+            qrBackgroundMime: req.file.mimetype,
+            qrBackgroundVersion: req.event!.qrBackgroundVersion + 1,
+          },
+        });
+
+        res.json({ event: events.toEventDto(event) });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.delete('/:eventId/qr-background', requireEventOwner(), async (req, res, next) => {
+    try {
+      const event = await prisma.event.update({
+        where: { id: req.event!.id },
+        data: {
+          qrBackgroundData: null,
+          qrBackgroundMime: null,
+          qrBackgroundVersion: req.event!.qrBackgroundVersion + 1,
+        },
+      });
+
+      res.json({ event: events.toEventDto(event) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.delete('/:eventId/card', requireEventOwner(), async (req, res, next) => {
     try {
       const event = await prisma.event.update({

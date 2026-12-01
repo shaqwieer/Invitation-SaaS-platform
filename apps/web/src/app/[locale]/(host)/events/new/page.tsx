@@ -13,9 +13,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
+import { formatMoney } from '@da3wa/shared';
 import { useEvents } from '@/components/EventContext';
 import { CardPreview } from '@/components/CardPreview';
-import { PackagePrice } from '@/components/PackagePrice';
+import { PackagePicker, type PickerPackage } from '@/components/PackagePicker';
 import {
   Button,
   Card,
@@ -23,6 +24,7 @@ import {
   Input,
   PageHeader,
   Select,
+  Textarea,
   Toast,
   type ToastMessage,
 } from '@/components/ui';
@@ -35,22 +37,16 @@ import {
   type Template,
 } from '@/components/CardDesign';
 import { DEFAULT_LOCALE, isLocale, translator, type AppLocale } from '@/lib/i18n';
-import { EVENT_TYPES, normaliseUrl, toIso, toLocalInput } from '@/lib/eventForm';
-import { apiUrl } from '@/lib/api';
+import {
+  EVENT_TYPES,
+  checkEventDetails,
+  normaliseUrl,
+  parseCount,
+  toIso,
+  toLocalInput,
+} from '@/lib/eventForm';
+import { apiErrorMessage, apiUrl } from '@/lib/api';
 import { displayNumber } from '@/lib/format';
-
-interface Package {
-  id: string;
-  nameAr: string;
-  nameEn: string;
-  guestCap: number;
-  priceHalalas: number;
-  compareAtHalalas: number | null;
-  scannerSeats: number;
-  featuresAr: string[];
-  featuresEn: string[];
-  isHighlighted: boolean;
-}
 
 /** Default to a sensible future evening rather than an empty required field. */
 function defaultStart(): string {
@@ -60,6 +56,9 @@ function defaultStart(): string {
   return date.toISOString();
 }
 
+/** Fields whose only possible error is being empty — not worth saying until «التالي». */
+const REQUIRED_FIELDS = { title: true, hostName: true } as const;
+
 export default function NewEventPage() {
   const params = useParams<{ locale: string }>();
   const locale: AppLocale = isLocale(params.locale) ? params.locale : DEFAULT_LOCALE;
@@ -67,13 +66,17 @@ export default function NewEventPage() {
   const n = (value: number) => displayNumber(value, locale);
   const router = useRouter();
   const { authFetch } = useAuth();
-  const { reload } = useEvents();
+  const { reload, selectEvent } = useEvents();
 
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  const [packages, setPackages] = useState<Package[]>([]);
+  const [packages, setPackages] = useState<PickerPackage[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
+  /** «تصميم خاص»'s fixed price, from the same response as the package prices. */
+  const [customDesignPrice, setCustomDesignPrice] = useState<number | null>(null);
+  /** Set by a «التالي» that found problems, so required fields only nag after it. */
+  const [showErrors, setShowErrors] = useState(false);
 
   const [title, setTitle] = useState('');
   const [type, setType] = useState('WEDDING');
@@ -99,7 +102,10 @@ export default function NewEventPage() {
   const [cardDesignMode, setCardDesignMode] = useState<DesignMode>('TEMPLATE');
   const [templateId, setTemplateId] = useState('');
   const [cardDetails, setCardDetails] = useState('');
-  const [defaultCompanions, setDefaultCompanions] = useState(0);
+  // Text, not a number input: an Arabic keyboard types «٢», which a number
+  // input reports as empty and `Number()` as NaN.
+  const [companionsText, setCompanionsText] = useState('0');
+  const defaultCompanions = parseCount(companionsText);
 
   // One call feeds both steps — /api/catalogue has always returned the
   // templates alongside the packages; the wizard simply threw them away.
@@ -109,6 +115,9 @@ export default function NewEventPage() {
       .then((body) => {
         setPackages(body.packages ?? []);
         setTemplates(body.templates ?? []);
+        setCustomDesignPrice(
+          typeof body.customDesignPriceHalalas === 'number' ? body.customDesignPriceHalalas : null,
+        );
       })
       .catch(() => undefined);
   }, [authFetch]);
@@ -121,7 +130,42 @@ export default function NewEventPage() {
       ? apiUrl(templates.find((tpl) => tpl.id === templateId)?.previewImageUrl)
       : null;
 
-  const detailsReady = title.trim().length >= 2 && hostName.trim().length >= 2 && !!startsAt;
+  const errors = checkEventDetails({
+    title,
+    hostName,
+    partnerName,
+    startsAt,
+    endsAt,
+    venueMapUrl,
+    defaultCompanions,
+  });
+
+  /**
+   * A field's problem, once it is worth saying. Format errors show as soon as
+   * there is something typed to be wrong; «required» waits for a «التالي», so
+   * an empty form does not open covered in red.
+   */
+  const fieldError = (field: string): string | undefined => {
+    const key = errors[field];
+    if (!key) return undefined;
+    if (field in REQUIRED_FIELDS && !showErrors) return undefined;
+    return t(key);
+  };
+
+  const goToDesign = () => {
+    if (Object.keys(errors).length > 0) {
+      setShowErrors(true);
+      return;
+    }
+    setStep(2);
+  };
+
+  const designPrice = cardDesignMode === 'CUSTOM_REQUEST' ? (customDesignPrice ?? 0) : 0;
+  const digits = locale === 'ar' ? 'arabic' : 'western';
+  const customPriceLabel =
+    customDesignPrice && customDesignPrice > 0
+      ? `+${formatMoney(customDesignPrice, { digits })} ${t('checkout.currency')}`
+      : null;
 
   /**
    * «قالب من الموقع» is the default, so leaving the step untouched would create
@@ -135,13 +179,15 @@ export default function NewEventPage() {
   const designReady = cardDesignMode !== 'TEMPLATE' || !!templateId || templates.length === 0;
 
   /**
-   * Create the event, then optionally the order.
+   * Create the event, then the order, then checkout.
    *
-   * The event is created first and on its own: if the package step fails or the
-   * host abandons checkout, they still have an event to come back to rather
-   * than having lost everything they typed.
+   * There is no route through the wizard that skips paying: «تخطَّ الآن وادفع
+   * لاحقًا» handed out the whole product for free. The event is still created
+   * first and on its own, so a failed order or an abandoned checkout leaves the
+   * host an event to come back to — whose pages ask for payment and nothing
+   * else — rather than losing everything they typed.
    */
-  const create = async (packageId: string | null) => {
+  const create = async (packageId: string) => {
     setBusy(true);
     try {
       const res = await authFetch('/api/events', {
@@ -170,28 +216,21 @@ export default function NewEventPage() {
 
       const body = await res.json().catch(() => null);
       if (!res.ok) {
+        // The reason, not just the fact. «تعذّر إنشاء المناسبة» alone sent one
+        // host round the same failing submit six times in ten seconds.
         setToast({
           tone: 'error',
-          text: body?.error?.details?.messageAr ?? t('event.createFailed'),
+          text:
+            res.status === 401
+              ? t('auth.sessionExpired')
+              : apiErrorMessage(body, t('event.createFailed')),
         });
         return;
       }
 
       const eventId: string = body.event.id;
+      selectEvent(eventId);
       await reload();
-
-      if (!packageId) {
-        // «تصميم خاص» and «تصميمك أنت» both need something the wizard cannot
-        // collect — a brief, or a file — because neither can be attached to an
-        // event that does not exist yet. Hand off to the card editor rather
-        // than leaving the event claiming a design route nobody followed up.
-        router.push(
-          cardDesignMode === 'TEMPLATE' && templateId
-            ? `/${locale}/events/${eventId}/guests`
-            : `/${locale}/events/${eventId}/card`,
-        );
-        return;
-      }
 
       const order = await authFetch('/api/orders', {
         method: 'POST',
@@ -199,8 +238,9 @@ export default function NewEventPage() {
       });
 
       if (!order.ok) {
-        // The event exists; only the order failed. Send them to the guest list
-        // rather than stranding them on a dead wizard step.
+        // The event exists; only the order failed. Its pages now ask for payment
+        // with the same package cards, so land there rather than on a dead
+        // wizard step.
         setToast({ tone: 'error', text: t('common.genericError') });
         router.push(`/${locale}/events/${eventId}/guests`);
         return;
@@ -252,7 +292,7 @@ export default function NewEventPage() {
                 <p className="text-body text-ink-muted">{t('event.detailsBody')}</p>
               </div>
 
-              <Field label={t('event.title')} required>
+              <Field label={t('event.title')} required error={fieldError('title')}>
                 <Input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
               </Field>
 
@@ -277,7 +317,7 @@ export default function NewEventPage() {
                   </Select>
                 </Field>
 
-                <Field label={t('event.startsAt')} required>
+                <Field label={t('event.startsAt')} required error={fieldError('startsAt')}>
                   <Input
                     type="datetime-local"
                     value={toLocalInput(startsAt)}
@@ -285,19 +325,40 @@ export default function NewEventPage() {
                   />
                 </Field>
 
-                <Field label={t('event.endsAt')}>
-                  <Input
-                    type="datetime-local"
-                    value={toLocalInput(endsAt)}
-                    onChange={(e) => setEndsAt(toIso(e.target.value))}
-                  />
+                <Field
+                  label={t('event.endsAt')}
+                  hint={t('event.endsAtHint')}
+                  error={fieldError('endsAt')}
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      type="datetime-local"
+                      value={toLocalInput(endsAt)}
+                      min={toLocalInput(startsAt)}
+                      onChange={(e) => setEndsAt(toIso(e.target.value))}
+                    />
+                    {/* An iPhone fills an empty date-time field with *now* the
+                        moment it is tapped, and offers no way back to empty —
+                        which is how most hosts ended up with an end before
+                        the start. The field is optional; this makes it so. */}
+                    {endsAt && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setEndsAt(null)}
+                      >
+                        {t('common.clear')}
+                      </Button>
+                    )}
+                  </div>
                 </Field>
 
-                <Field label={t('event.hostName')} required>
+                <Field label={t('event.hostName')} required error={fieldError('hostName')}>
                   <Input value={hostName} onChange={(e) => setHostName(e.target.value)} />
                 </Field>
 
-                <Field label={t('event.partnerName')}>
+                <Field label={t('event.partnerName')} error={fieldError('partnerName')}>
                   <Input value={partnerName} onChange={(e) => setPartnerName(e.target.value)} />
                 </Field>
               </div>
@@ -310,7 +371,11 @@ export default function NewEventPage() {
                 <Input value={venueAddress} onChange={(e) => setVenueAddress(e.target.value)} />
               </Field>
 
-              <Field label={t('event.venueMapUrl')} hint={t('event.venueMapUrlHint')}>
+              <Field
+                label={t('event.venueMapUrl')}
+                hint={t('event.venueMapUrlHint')}
+                error={fieldError('venueMapUrl')}
+              >
                 <Input
                   dir="ltr"
                   inputMode="url"
@@ -320,20 +385,27 @@ export default function NewEventPage() {
                 />
               </Field>
 
-              <Field label={t('event.defaultCompanions')}>
+              <Field
+                label={t('event.defaultCompanions')}
+                hint={t('event.defaultCompanionsHint')}
+                error={fieldError('defaultCompanions')}
+              >
                 <Input
-                  type="number"
-                  min={0}
-                  max={20}
-                  value={defaultCompanions}
-                  onChange={(e) => setDefaultCompanions(Number(e.target.value))}
+                  inputMode="numeric"
+                  dir="ltr"
+                  value={companionsText}
+                  onChange={(e) => setCompanionsText(e.target.value)}
                 />
               </Field>
 
+              {showErrors && Object.keys(errors).length > 0 && (
+                <p className="rounded-xl bg-status-declinedBg px-4 py-3 text-[13.5px] text-status-declinedFg">
+                  {t('event.fixBeforeNext')}
+                </p>
+              )}
+
               <div className="flex justify-end">
-                <Button disabled={!detailsReady} onClick={() => setStep(2)}>
-                  {t('common.next')}
-                </Button>
+                <Button onClick={goToDesign}>{t('common.next')}</Button>
               </div>
             </>
           )}
@@ -345,7 +417,12 @@ export default function NewEventPage() {
                 <p className="text-body text-ink-muted">{t('card.chooseSubtitle')}</p>
               </div>
 
-              <DesignModeChooser mode={cardDesignMode} onChange={setCardDesignMode} t={t} />
+              <DesignModeChooser
+                mode={cardDesignMode}
+                onChange={setCardDesignMode}
+                customPriceLabel={customPriceLabel}
+                t={t}
+              />
 
               {cardDesignMode === 'TEMPLATE' ? (
                 <TemplateGallery
@@ -358,6 +435,33 @@ export default function NewEventPage() {
                   locale={locale}
                   t={t}
                 />
+              ) : cardDesignMode === 'CUSTOM_REQUEST' ? (
+                /* The brief is asked for here, before payment, because the
+                   design is part of what is being paid for — it becomes the
+                   job's notes the moment the event exists. */
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[13.5px] font-medium text-[#3D4741]">
+                      {t('design.briefTitle')}
+                    </span>
+                    <span className="text-[12.5px] leading-relaxed text-ink-light">
+                      {t('design.briefHint')}
+                    </span>
+                  </div>
+                  <Textarea
+                    value={cardDetails}
+                    onChange={(e) => setCardDetails(e.target.value)}
+                    placeholder={t('design.briefPlaceholder')}
+                    maxLength={2000}
+                  />
+                  {customPriceLabel && (
+                    <p className="rounded-control bg-gold-light/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-[#6E5420]">
+                      {t('design.fixedPriceNote', {
+                        price: `${formatMoney(customDesignPrice ?? 0, { digits })} ${t('checkout.currency')}`,
+                      })}
+                    </p>
+                  )}
+                </div>
               ) : (
                 <p className="rounded-control bg-surface-muted px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-muted">
                   {t(`event.designAfterCreate.${cardDesignMode}`)}
@@ -393,52 +497,18 @@ export default function NewEventPage() {
                 <p className="text-body text-ink-muted">{t('event.packageBody')}</p>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {packages.map((pkg) => (
-                  <div
-                    key={pkg.id}
-                    className={`flex flex-col gap-3 rounded-card border p-5 ${
-                      pkg.isHighlighted ? 'border-gold bg-gold-light/40' : 'border-line-soft'
-                    }`}
-                  >
-                    <span className="text-[15px] font-semibold">
-                      {locale === 'ar' ? pkg.nameAr : pkg.nameEn}
-                    </span>
-                    <PackagePrice
-                      priceHalalas={pkg.priceHalalas}
-                      compareAtHalalas={pkg.compareAtHalalas}
-                      locale={locale}
-                      currencyLabel={t('checkout.currency')}
-                      discountLabel={(percent) => t('land.discountOff', { percent })}
-                    />
-                    <span className="text-[13px] text-ink-muted">
-                      {t('event.packageGuests', { count: n(pkg.guestCap) })}
-                    </span>
-                    <ul className="flex flex-col gap-1.5">
-                      {(locale === 'ar' ? pkg.featuresAr : pkg.featuresEn).map((feature) => (
-                        <li key={feature} className="flex gap-2 text-[12.5px] text-ink-muted">
-                          <span className="text-emerald-700">✓</span>
-                          {feature}
-                        </li>
-                      ))}
-                    </ul>
-                    <Button
-                      className="mt-auto"
-                      disabled={busy}
-                      onClick={() => void create(pkg.id)}
-                    >
-                      {t('event.choosePackage')}
-                    </Button>
-                  </div>
-                ))}
-              </div>
+              <PackagePicker
+                packages={packages}
+                designPriceHalalas={designPrice}
+                busy={busy}
+                onChoose={(id) => void create(id)}
+                locale={locale}
+                t={t}
+              />
 
               <div className="flex flex-wrap justify-between gap-2.5">
                 <Button variant="secondary" onClick={() => setStep(2)}>
                   {t('common.back')}
-                </Button>
-                <Button variant="ghost" disabled={busy} onClick={() => void create(null)}>
-                  {t('event.skipPackage')}
                 </Button>
               </div>
             </>

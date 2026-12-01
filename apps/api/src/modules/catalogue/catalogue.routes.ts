@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../../lib/prisma.js';
 import { templatePreviewUrl } from '../../lib/templatePreview.js';
+import { customDesignPrice } from '../design/design.service.js';
 
 /**
  * The buyable catalogue, as a host sees it.
@@ -19,7 +20,7 @@ export function createCatalogueRouter(): Router {
 
   router.get('/', async (_req, res, next) => {
     try {
-      const [packages, templates] = await Promise.all([
+      const [packages, templates, designPrice] = await Promise.all([
         prisma.package.findMany({
           where: { isActive: true },
           orderBy: [{ sortOrder: 'asc' }, { priceHalalas: 'asc' }],
@@ -52,10 +53,16 @@ export function createCatalogueRouter(): Router {
             priceHalalas: true,
           },
         }),
+        customDesignPrice(),
       ]);
 
       res.json({
         packages,
+        // «سعر ثابت» for «تصميم خاص», beside the package prices it is added to.
+        // Here as well as in the public branding because the wizard and checkout
+        // read this response, and a priced choice should come from the same
+        // place as the prices it is added to.
+        customDesignPriceHalalas: designPrice,
         // One `previewImageUrl` for the client, resolved so the gallery never
         // has to know that a preview can come from either an upload or a pasted
         // URL.

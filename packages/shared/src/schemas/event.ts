@@ -14,36 +14,60 @@ export const cardDesignModeSchema = z.enum(['TEMPLATE', 'CUSTOM_REQUEST', 'UPLOA
 
 const hexColour = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'اللون يجب أن يكون بصيغة #RRGGBB');
 
+/**
+ * A pasted link. The message is Arabic because it reaches the host verbatim —
+ * zod's own «Invalid url» is what used to sit behind «تعذّر إنشاء المناسبة».
+ */
+const urlField = z
+  .string()
+  .url('الرابط غير صالح — الصقه كما هو من خرائط قوقل')
+  .max(500, 'الرابط طويل جدًا');
+
 /** Shared by create and update so the two can never drift apart. */
 const eventCore = {
   title: z.string().trim().min(2, 'اسم المناسبة قصير جدًا').max(160, 'اسم المناسبة طويل جدًا'),
   type: eventTypeSchema.default('WEDDING'),
   sectionMode: sectionModeSchema.default('SINGLE'),
 
-  startsAt: z.coerce.date(),
-  endsAt: z.coerce.date().nullish(),
+  startsAt: z.coerce.date({ errorMap: () => ({ message: 'موعد البدء غير صالح' }) }),
+  endsAt: z.coerce.date({ errorMap: () => ({ message: 'وقت الانتهاء غير صالح' }) }).nullish(),
   timezone: z.string().min(1).max(64).default('Asia/Riyadh'),
 
   hostName: nameField,
-  partnerName: z.string().trim().min(2).max(120).nullish(),
+  partnerName: z
+    .string()
+    .trim()
+    .min(2, 'الاسم الثاني قصير جدًا')
+    .max(120, 'الاسم الثاني طويل جدًا')
+    .nullish(),
 
-  venueName: z.string().trim().max(160).nullish(),
-  venueAddress: z.string().trim().max(300).nullish(),
+  venueName: z.string().trim().max(160, 'اسم القاعة طويل جدًا').nullish(),
+  venueAddress: z.string().trim().max(300, 'العنوان طويل جدًا').nullish(),
   venueLat: z.number().min(-90).max(90).nullish(),
   venueLng: z.number().min(-180).max(180).nullish(),
-  venueMapUrl: z.string().url().max(500).nullish(),
+  venueMapUrl: urlField.nullish(),
 
   cardDesignMode: cardDesignModeSchema.default('TEMPLATE'),
   templateId: z.string().min(1).nullish(),
-  packageId: z.string().min(1).nullish(),
+  /*
+   * No `packageId` here, on purpose. A package is what payment buys: it is set
+   * by settlement (or by an operator comping an event from the admin panel),
+   * never by the host. Accepting it on create/update let any host attach the
+   * largest package to their own event without paying for it.
+   */
   cardColor: hexColour.default('#0E5A45'),
   cardTitleFont: z.enum(['amiri', 'plex-arabic']).default('amiri'),
-  customCardUrl: z.string().url().max(500).nullish(),
+  customCardUrl: urlField.nullish(),
   /** Free text: the names, wording and details the host wants on the card. */
   cardDetails: z.string().trim().max(2000, 'النص طويل جدًا').nullish(),
 
-  rsvpDeadline: z.coerce.date().nullish(),
-  defaultCompanionsAllowed: z.number().int().min(0).max(20).default(0),
+  rsvpDeadline: z.coerce.date({ errorMap: () => ({ message: 'التاريخ غير صالح' }) }).nullish(),
+  defaultCompanionsAllowed: z
+    .number({ invalid_type_error: 'عدد المرافقين يجب أن يكون رقمًا' })
+    .int('عدد المرافقين يجب أن يكون رقمًا صحيحًا')
+    .min(0, 'عدد المرافقين لا يكون سالبًا')
+    .max(20, 'الحد الأقصى للمرافقين ٢٠ لكل ضيف')
+    .default(0),
 
   whatsappTemplateAr: z.string().trim().min(1).max(1000).optional(),
   whatsappTemplateEn: z.string().trim().min(1).max(1000).optional(),

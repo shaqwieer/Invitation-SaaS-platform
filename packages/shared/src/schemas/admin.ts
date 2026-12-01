@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { eventStatusSchema, eventTypeSchema } from './event.js';
+import { passwordField } from './common.js';
 
 /**
  * Operator-facing management.
@@ -15,6 +16,20 @@ export const updateUserSchema = z.object({
   name: z.string().trim().min(2).max(120).optional(),
 });
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+
+/**
+ * «استعادة كلمة المرور من الأدمن».
+ *
+ * OTP is the self-service path, but it needs an SMS provider and this platform
+ * runs with none — so a host who forgets their password has exactly one way
+ * back in: the operator sets a new one and tells them. The admin types it
+ * (rather than the server generating one) so it can be read out over a phone
+ * call in whatever form the host will remember.
+ */
+export const resetUserPasswordSchema = z.object({
+  password: passwordField,
+});
+export type ResetUserPasswordInput = z.infer<typeof resetUserPasswordSchema>;
 
 export const adminUpdateEventSchema = z.object({
   status: eventStatusSchema.optional(),

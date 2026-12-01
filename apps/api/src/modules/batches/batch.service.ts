@@ -14,7 +14,7 @@ import { prisma } from '../../lib/prisma.js';
 import { audit } from '../../lib/audit.js';
 import { env } from '../../config/env.js';
 import { generateInviteIdentifiers, generateInviteToken } from '../../lib/inviteToken.js';
-import { assertGuestCeiling, assertGuestQuota } from '../../lib/quota.js';
+import { assertEventPaid, assertGuestCeiling, assertGuestQuota } from '../../lib/quota.js';
 import { ConflictError, NotFoundError } from '../../lib/errors.js';
 
 /**
@@ -94,6 +94,9 @@ export async function createBatch(
   input: CreateBatchInput,
   actorId: string,
 ): Promise<BatchView> {
+  // A batch mints working invitation links for someone else to forward, so it
+  // is sending by another name — and gated like sending.
+  await assertEventPaid(event.id);
   await assertGuestCeiling(event.id, input.count);
 
   // Every identifier up front, in two queries rather than two per slot.

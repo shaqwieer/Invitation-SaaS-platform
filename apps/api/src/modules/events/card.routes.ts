@@ -38,5 +38,31 @@ export function createEventCardRouter(): Router {
     }
   });
 
+  /**
+   * «خلفية الباركود» — the backdrop around a guest's door pass.
+   *
+   * Public for the same reason as the card: the guest page draws it with an
+   * <img>, and a guest has no account. It is decoration, not a credential.
+   */
+  router.get('/:eventId/qr-background', async (req, res, next) => {
+    try {
+      const event = await prisma.event.findUnique({
+        where: { id: req.params.eventId! },
+        select: { qrBackgroundData: true, qrBackgroundMime: true },
+      });
+
+      if (!event?.qrBackgroundData || !event.qrBackgroundMime) {
+        res.status(404).json({ error: { code: 'NO_QR_BACKGROUND', message: 'No QR background' } });
+        return;
+      }
+
+      res.setHeader('Content-Type', event.qrBackgroundMime);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.send(Buffer.from(event.qrBackgroundData));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   return router;
 }

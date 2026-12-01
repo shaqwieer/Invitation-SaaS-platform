@@ -12,7 +12,8 @@ import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
-import { useEvents } from './EventContext';
+import { isEventPaid, useEvents } from './EventContext';
+import { EventPaywall } from './EventPaywall';
 import { DEFAULT_LOCALE, isLocale, translator, type AppLocale } from '@/lib/i18n';
 import { displayNumber, formatEventDate } from '@/lib/format';
 import { EmptyState, LinkButton, Spinner } from './ui';
@@ -79,6 +80,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     // Not per-event: a host's receipts span every wedding they have run.
     { href: `${base}/orders`, label: t('orders.title'), enabled: true },
   ];
+
+  /*
+   * The pages an unpaid event cannot use: everything that works the event —
+   * its home, guests, card, door and report. Its settings stay open so a host
+   * can correct a date or delete a draft, and the wizard and receipts are not
+   * about one event at all.
+   */
+  const needsPayment =
+    !!current &&
+    !isEventPaid(current) &&
+    new RegExp(`^${base}/(dashboard|events/[^/]+/(guests|card|scanners|report))(/|$)`).test(
+      pathname,
+    );
 
   const date = current ? formatEventDate(current.startsAt, current.timezone, locale) : null;
   const remaining = current ? daysUntil(current.startsAt) : 0;
@@ -240,6 +254,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </LinkButton>
               }
             />
+          ) : needsPayment && current ? (
+            <EventPaywall event={current} locale={locale} t={t} />
           ) : (
             children
           )}

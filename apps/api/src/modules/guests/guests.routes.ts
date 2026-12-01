@@ -6,6 +6,7 @@ import {
   bulkStatusSchema,
   createGuestSchema,
   importCommitSchema,
+  remindGuestsSchema,
   listGuestsQuerySchema,
   sendInviteSchema,
   updateGuestSchema,
@@ -15,6 +16,7 @@ import {
   type CreateGuestInput,
   type ImportCommitInput,
   type ListGuestsQuery,
+  type RemindGuestsInput,
   type SendInviteInput,
   type UpdateGuestInput,
 } from '@da3wa/shared';
@@ -97,6 +99,18 @@ export function createGuestsRouter(limiters: RateLimiters): Router {
         body.locale,
       );
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /** «تذكير بالمناسبة» — a reminder link for every guest in one audience. */
+  router.post('/remind', validate(remindGuestsSchema), async (req, res, next) => {
+    try {
+      const body = req.body as RemindGuestsInput;
+      res.json(
+        await invitations.prepareReminders(req.event!, body.audience, req.user!.id, body.locale),
+      );
     } catch (err) {
       next(err);
     }

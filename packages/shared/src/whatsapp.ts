@@ -81,3 +81,26 @@ export function buildInviteLink(payload: BuildInvitePayload): InviteLink {
 
   return { url, message, whatsappUrl: buildWhatsAppLink(payload.phone, message) };
 }
+
+/**
+ * The default reminder wording, per audience and locale.
+ *
+ * Fixed rather than host-editable: a reminder is a short courtesy, and asking
+ * the host to author a second template before they can send one would be a
+ * form standing between them and a two-tap job. `{{eventDate}}` arrives
+ * pre-formatted in the message's locale.
+ */
+export function reminderTemplate(
+  audience: 'CONFIRMED' | 'PENDING',
+  locale: 'ar' | 'en',
+): string {
+  if (locale === 'en') {
+    return audience === 'CONFIRMED'
+      ? 'A reminder, {{name}}: we look forward to seeing you at {{eventTitle}} on {{eventDate}}.\nPlease show the QR code in your invitation at the door:\n{{url}}'
+      : 'A gentle reminder, {{name}}: you are invited to {{eventTitle}} on {{eventDate}}.\nPlease let us know if you can make it:\n{{url}}';
+  }
+
+  return audience === 'CONFIRMED'
+    ? 'تذكير بموعد {{eventTitle}} 🌿\n{{name}}، نتشرّف بحضوركم {{eventDate}}.\nلا تنسون إظهار الباركود عند الدخول — تجدونه في دعوتكم:\n{{url}}'
+    : '{{name}}، تذكير لطيف بدعوتكم لحضور {{eventTitle}} {{eventDate}}.\nنتشرّف بتأكيد حضوركم من الرابط:\n{{url}}';
+}

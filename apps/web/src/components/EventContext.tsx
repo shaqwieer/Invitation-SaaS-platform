@@ -38,7 +38,10 @@ export interface HostEvent {
   /** Which of the three design routes the host chose. */
   cardDesignMode: 'TEMPLATE' | 'CUSTOM_REQUEST' | 'UPLOAD';
   templateId: string | null;
+  /** Set by payment (or an operator comping the event) — never by the host. */
   packageId: string | null;
+  /** Headroom an operator granted directly; also counts as paid. */
+  guestCapOverride: number | null;
   cardColor: string;
   cardTitleFont: string;
   customCardUrl: string | null;
@@ -47,6 +50,9 @@ export interface HostEvent {
   /** Whether uploaded artwork exists; the bytes never travel in JSON. */
   hasCardImage: boolean;
   cardImageVersion: number;
+  /** «خلفية الباركود» — whether the host uploaded a backdrop for the door pass. */
+  hasQrBackground: boolean;
+  qrBackgroundVersion: number;
   rsvpDeadline: string | null;
   defaultCompanionsAllowed: number;
   whatsappTemplateAr: string;
@@ -78,6 +84,15 @@ interface EventState {
 }
 
 const EventCtx = createContext<EventState | null>(null);
+
+/**
+ * Paid for, by the only definition the API uses: a package is attached, or an
+ * operator granted headroom directly. Everything else is a draft awaiting
+ * checkout.
+ */
+export function isEventPaid(event: Pick<HostEvent, 'packageId' | 'guestCapOverride'>): boolean {
+  return event.packageId !== null || (event.guestCapOverride ?? null) !== null;
+}
 
 const STORAGE_KEY = 'da3wa.currentEvent';
 

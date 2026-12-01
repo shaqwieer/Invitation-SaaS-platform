@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { guestDisplayName, type PublicInvitation } from '@da3wa/shared';
 import { apiUrl, browserApiBase } from '@/lib/api';
 import { cardTitleInk } from '@/lib/cardColour';
@@ -53,6 +53,15 @@ export function InviteScreen({
   const [error, setError] = useState<string | null>(null);
   /** Lets a guest reopen the form to change an answer they already gave. */
   const [editing, setEditing] = useState(false);
+  /**
+   * «زر للعودة لصورة الدعوة» — a confirmed guest looking at the card again.
+   *
+   * Once a guest confirmed, the QR replaced the invitation for good: the card
+   * the host paid a designer for, the names, the venue, all gone behind a door
+   * pass, with no way back short of re-answering. This shows the card again,
+   * read-only, with the way back to the QR at the bottom.
+   */
+  const [viewingCard, setViewingCard] = useState(false);
 
   const t = translator(locale);
   const { guest, event } = state;
@@ -119,6 +128,7 @@ export function InviteScreen({
       setState(body.invitation);
       setQrToken(body.qrToken);
       setEditing(false);
+      setViewingCard(false);
     } catch {
       setError(t('invite.errorTitle'));
     } finally {
@@ -129,6 +139,7 @@ export function InviteScreen({
   const seats = companions + 1;
   const maps = mapsUrl(event);
   const blocked = !state.canRespond.allowed && !answered;
+  const reviewingCard = viewingCard && guest.status === 'CONFIRMED' && !editing;
 
   return (
     <main dir={dir} lang={locale} className="flex min-h-screen flex-col bg-[#FAF8F3]">
@@ -159,15 +170,17 @@ export function InviteScreen({
         </a>
       </header>
 
-      {guest.status === 'CONFIRMED' && !editing ? (
+      {guest.status === 'CONFIRMED' && !editing && !viewingCard ? (
         <ConfirmedState
           state={state}
           qrToken={qrToken}
           qrSrc={`${browserApiBase()}/api/invite/${demo ? 'demo' : token}/qr.png`}
+          calendarIcs={demo ? null : `${browserApiBase()}/api/invite/${token}/event.ics`}
           locale={locale}
           date={date}
           maps={maps}
           onEdit={() => setEditing(true)}
+          onViewCard={() => setViewingCard(true)}
         />
       ) : guest.status === 'DECLINED' && !editing ? (
         <DeclinedState locale={locale} onReconsider={() => setEditing(true)} />
@@ -299,7 +312,27 @@ export function InviteScreen({
               </p>
             )}
 
-            {blocked ? (
+            {reviewingCard ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewingCard(false)}
+                  className="h-[54px] rounded-[15px] bg-emerald-700 text-[17px] font-semibold text-[#F7F5EF] shadow-[0_12px_24px_-16px_rgba(9,49,39,.9)]"
+                >
+                  {t('invite.backToQr')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewingCard(false);
+                    setEditing(true);
+                  }}
+                  className="h-12 rounded-[15px] border border-line-strong bg-surface text-base font-medium text-ink-muted"
+                >
+                  {t('invite.editResponse')}
+                </button>
+              </>
+            ) : blocked ? (
               <p className="rounded-xl bg-surface-sand px-4 py-3 text-center text-[13.5px] text-ink-muted">
                 {locale === 'ar' ? state.canRespond.messageAr : state.canRespond.messageEn}
               </p>
@@ -324,9 +357,11 @@ export function InviteScreen({
               </>
             )}
 
-            <span className="text-center text-xs leading-relaxed text-ink-faint">
-              {t('invite.changeableNote')}
-            </span>
+            {!reviewingCard && (
+              <span className="text-center text-xs leading-relaxed text-ink-faint">
+                {t('invite.changeableNote')}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -436,23 +471,84 @@ function ConfirmedState({
   state,
   qrToken,
   qrSrc,
+  calendarIcs,
   locale,
   date,
   maps,
   onEdit,
+  onViewCard,
 }: {
   state: PublicInvitation;
   qrToken: string | null;
   /** Already resolved by the caller — the sample invitation has its own. */
   qrSrc: string;
+  /** The event as an .ics with alarms; null for the sample, which has no event. */
+  calendarIcs: string | null;
   locale: AppLocale;
   date: ReturnType<typeof formatEventDate>;
   maps: string | null;
   onEdit: () => void;
+  onViewCard: () => void;
 }) {
   const t = translator(locale);
   const { guest, event, invitation } = state;
   const seats = guest.companionsConfirmed + 1;
+  const background = apiUrl(event.qrBackgroundUrl);
+  const [saving, setSaving] = useState(false);
+
+  /*
+   * «أضف تذكيرًا» — the phone's own calendar, with the alarms already set.
+   *
+   * Apple devices open an .ics straight into Calendar with both reminders
+   * attached. Android's Google Calendar does not import a downloaded .ics, so
+   * everyone else keeps the Google link, whose event picks up the guest's own
+   * default notifications. Decided after mount: the server cannot see the
+   * device, and guessing there would hydrate one link and click another.
+   */
+  const [calendarHref, setCalendarHref] = useState(() => calendarUrl(event));
+  useEffect(() => {
+    if (calendarIcs && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)) {
+      setCalendarHref(calendarIcs);
+    }
+  }, [calendarIcs]);
+
+  /**
+   * «حفظ كصورة» with the host's backdrop, composed on the phone.
+   *
+   * The plain PNG is the API's; a decorated one is drawn here instead of on
+   * the server so the API needs no image library. If anything refuses — an
+   * image that will not load, a browser that will not hand over the canvas —
+   * the plain QR still downloads, because a guest leaving with no pass is worse
+   * than a guest leaving with an undecorated one.
+   */
+  const saveImage = async () => {
+    if (!background) return;
+    setSaving(true);
+    try {
+      const blob = await composePass({
+        background,
+        qr: qrSrc,
+        name: guestDisplayName(guest.name, locale),
+        caption: t('invite.seatsAndCode', {
+          seats: displayNumber(seats, locale),
+          code: invitation.displayCode,
+        }),
+        rtl: locale === 'ar',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `invitation-${invitation.displayCode}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      window.location.href = qrSrc;
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#F4F9F6]">
@@ -477,46 +573,76 @@ function ConfirmedState({
           </span>
         </div>
 
-        <div className="flex w-full flex-col items-center gap-3.5 rounded-[22px] border border-[#E3EDE8] bg-surface p-5 shadow-[0_14px_34px_-26px_rgba(23,33,29,.6)]">
-          <span className="text-xs text-ink-light">{t('invite.showAtDoor')}</span>
+        {/* The host's backdrop frames the pass; the QR itself always sits on
+            its own white tile, quiet zone intact, so the door scanner reads
+            dark-on-white whatever picture the host chose. */}
+        <div
+          className={`w-full rounded-[22px] shadow-[0_14px_34px_-26px_rgba(23,33,29,.6)] ${
+            background ? 'bg-cover bg-center p-6' : ''
+          }`}
+          style={background ? { backgroundImage: `url("${background}")` } : undefined}
+        >
+          <div className="flex w-full flex-col items-center gap-3.5 rounded-[22px] border border-[#E3EDE8] bg-surface p-5">
+            <span className="text-xs text-ink-light">{t('invite.showAtDoor')}</span>
 
-          {/* Rendered by the API so the signed payload never has to be assembled
-              in the browser. */}
-          <img
-            src={qrSrc}
-            alt=""
-            width={186}
-            height={186}
-            className="rounded-[14px] border border-line-soft bg-white p-2.5"
-          />
+            {/* Rendered by the API so the signed payload never has to be assembled
+                in the browser. */}
+            <img
+              src={qrSrc}
+              alt=""
+              width={186}
+              height={186}
+              className="rounded-[14px] border border-line-soft bg-white p-2.5"
+            />
 
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-base font-semibold">{guestDisplayName(guest.name, locale)}</span>
-            <span className="text-xs text-ink-light">
-              {t('invite.seatsAndCode', {
-                seats: displayNumber(seats, locale),
-                code: invitation.displayCode,
-              })}
-            </span>
+            <div className="flex flex-col items-center gap-1">
+              <span className="text-base font-semibold">{guestDisplayName(guest.name, locale)}</span>
+              <span className="text-xs text-ink-light">
+                {t('invite.seatsAndCode', {
+                  seats: displayNumber(seats, locale),
+                  code: invitation.displayCode,
+                })}
+              </span>
+            </div>
+            {qrToken && <span className="sr-only">{qrToken}</span>}
           </div>
-          {qrToken && <span className="sr-only">{qrToken}</span>}
         </div>
 
+        <button
+          type="button"
+          onClick={onViewCard}
+          className="flex h-[50px] w-full items-center justify-center gap-2 rounded-[13px] bg-emerald-700 text-[14.5px] font-semibold text-[#F7F5EF]"
+        >
+          <span aria-hidden>{locale === 'ar' ? '→' : '←'}</span>
+          {t('invite.backToCard')}
+        </button>
+
         <div className="flex w-full gap-2.5">
+          {background ? (
+            <button
+              type="button"
+              onClick={() => void saveImage()}
+              disabled={saving}
+              className="flex h-[50px] flex-1 items-center justify-center rounded-[13px] border border-[#CFD6D0] bg-surface text-[14.5px] font-medium disabled:opacity-60"
+            >
+              {t('invite.saveImage')}
+            </button>
+          ) : (
+            <a
+              href={qrSrc}
+              download
+              className="flex h-[50px] flex-1 items-center justify-center rounded-[13px] border border-[#CFD6D0] bg-surface text-[14.5px] font-medium"
+            >
+              {t('invite.saveImage')}
+            </a>
+          )}
           <a
-            href={qrSrc}
-            download
-            className="flex h-[50px] flex-1 items-center justify-center rounded-[13px] border border-[#CFD6D0] bg-surface text-[14.5px] font-medium"
-          >
-            {t('invite.saveImage')}
-          </a>
-          <a
-            href={calendarUrl(event)}
+            href={calendarHref}
             target="_blank"
             rel="noreferrer noopener"
             className="flex h-[50px] flex-1 items-center justify-center rounded-[13px] border border-[#CFD6D0] bg-surface text-[14.5px] font-medium"
           >
-            {t('invite.addCalendar')}
+            {t('invite.addReminder')}
           </a>
         </div>
 
@@ -588,4 +714,75 @@ function calendarUrl(event: PublicInvitation['event']): string {
   });
 
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    // Same origin in production (nginx serves /api); in development the API
+    // answers with CORS headers, and without this the canvas would be tainted.
+    image.crossOrigin = 'anonymous';
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error(`could not load ${src}`));
+    image.src = src;
+  });
+}
+
+/**
+ * The door pass as one picture: backdrop, white panel, QR, name, code.
+ *
+ * 1080×1350 — the 4:5 a phone gallery shows without cropping. The QR is drawn
+ * at a whole multiple of nothing in particular but large (560px) on solid white
+ * with a margin, which is what a door scanner needs and all it needs.
+ */
+async function composePass(input: {
+  background: string;
+  qr: string;
+  name: string;
+  caption: string;
+  rtl: boolean;
+}): Promise<Blob> {
+  const [backdrop, qr] = await Promise.all([loadImage(input.background), loadImage(input.qr)]);
+
+  const width = 1080;
+  const height = 1350;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('no canvas');
+
+  // Cover: fill the frame, crop the overflow, keep the aspect.
+  const scale = Math.max(width / backdrop.width, height / backdrop.height);
+  const drawW = backdrop.width * scale;
+  const drawH = backdrop.height * scale;
+  ctx.drawImage(backdrop, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+
+  const panelW = 720;
+  const panelH = 860;
+  const panelX = (width - panelW) / 2;
+  const panelY = (height - panelH) / 2;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  // roundRect is Safari 16+; an older iPhone gets square corners, not no pass.
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(panelX, panelY, panelW, panelH, 44);
+  else ctx.rect(panelX, panelY, panelW, panelH);
+  ctx.fill();
+
+  const qrSize = 560;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(qr, (width - qrSize) / 2, panelY + 60, qrSize, qrSize);
+
+  ctx.direction = input.rtl ? 'rtl' : 'ltr';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#17211D';
+  ctx.font = '600 48px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText(input.name, width / 2, panelY + 60 + qrSize + 90, panelW - 80);
+  ctx.fillStyle = '#6B7770';
+  ctx.font = '400 32px "IBM Plex Sans Arabic", system-ui, sans-serif';
+  ctx.fillText(input.caption, width / 2, panelY + 60 + qrSize + 150, panelW - 80);
+
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('no blob'))), 'image/png'),
+  );
 }

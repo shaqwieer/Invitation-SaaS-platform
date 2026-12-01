@@ -6,7 +6,7 @@
  * Built around one question — «كيف تبغى بطاقتك؟» — with three answers:
  *
  *   قالب من الموقع   pick one of ours; we then tailor it to this event by hand
- *   تصميم خاص        we draw it from scratch to a brief, at a quoted price
+ *   تصميم خاص        we draw it from scratch to a brief, at a fixed price
  *   تصميمك أنت       the host brings their own file
  *
  * The screen this replaced offered all three at once — a template dropdown, an
@@ -21,10 +21,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { formatMoney, type DesignRequestView } from '@da3wa/shared';
 import { useAuth } from '@/lib/auth';
-import { useEvents } from '@/components/EventContext';
+import { isEventPaid, useEvents } from '@/components/EventContext';
 import { CardPreview } from '@/components/CardPreview';
 import {
   Button,
@@ -47,12 +47,13 @@ import {
   type Template,
 } from '@/components/CardDesign';
 import { DEFAULT_LOCALE, isLocale, translator, type AppLocale } from '@/lib/i18n';
-import { apiUrl } from '@/lib/api';
+import { apiErrorMessage, apiUrl } from '@/lib/api';
 
 export default function CardPage() {
   const params = useParams<{ locale: string; eventId: string }>();
   const locale: AppLocale = isLocale(params.locale) ? params.locale : DEFAULT_LOCALE;
   const t = translator(locale);
+  const router = useRouter();
   const { authFetch } = useAuth();
   const { current, reload } = useEvents();
   const eventId = params.eventId;
@@ -72,6 +73,11 @@ export default function CardPage() {
   const [tailoring, setTailoring] = useState<DesignRequestView | null>(null);
   const [brief, setBrief] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  /** «تصميم خاص»'s fixed price, as the catalogue states it. */
+  const [designPrice, setDesignPrice] = useState<number | null>(null);
+  const [hasQrBackground, setHasQrBackground] = useState(false);
+  const [qrVersion, setQrVersion] = useState(0);
+  const qrInput = useRef<HTMLInputElement>(null);
 
   const uploaded = hasCardImage ? apiUrl(`/api/events/${eventId}/card?v=${cardVersion}`) : null;
   const chosenTemplate = templates.find((tpl) => tpl.id === templateId) ?? null;
@@ -130,6 +136,62 @@ export default function CardPage() {
     await reload();
   };
 
+  /** «خلفية الباركود» — the backdrop drawn around each guest's door pass. */
+  const uploadQrBackground = async (chosen: File) => {
+    setBusy(true);
+    const body = new FormData();
+    body.append('file', chosen);
+
+    const res = await authFetch(`/api/events/${eventId}/qr-background`, { method: 'POST', body });
+    setBusy(false);
+
+    if (!res.ok) return setToast({ tone: 'error', text: t('card.uploadFailed') });
+    const { event } = await res.json();
+    setHasQrBackground(event.hasQrBackground);
+    setQrVersion(event.qrBackgroundVersion);
+    setToast({ tone: 'success', text: t('card.uploaded') });
+    await reload();
+  };
+
+  const removeQrBackground = async () => {
+    setBusy(true);
+    const res = await authFetch(`/api/events/${eventId}/qr-background`, { method: 'DELETE' });
+    setBusy(false);
+
+    if (!res.ok) return setToast({ tone: 'error', text: t('common.genericError') });
+    const { event } = await res.json();
+    setHasQrBackground(event.hasQrBackground);
+    setQrVersion(event.qrBackgroundVersion);
+    setToast({ tone: 'success', text: t('card.removed') });
+    await reload();
+  };
+
+  /**
+   * Pay for a design ordered after the event itself was paid for.
+   *
+   * The order is for the event's own package, which the API recognises as
+   * already paid and leaves off the invoice — so what is charged is the design
+   * alone, at its fixed price.
+   */
+  const payForDesign = async () => {
+    if (!current?.packageId) return;
+    setBusy(true);
+    try {
+      const res = await authFetch('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({ eventId, packageId: current.packageId }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        setToast({ tone: 'error', text: apiErrorMessage(body, t('common.genericError')) });
+        return;
+      }
+      router.push(`/${locale}/checkout/${body.order.id}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const requestCustom = async () => {
     setBusy(true);
     const res = await authFetch(`/api/events/${eventId}/design-request`, {
@@ -178,7 +240,12 @@ export default function CardPage() {
   useEffect(() => {
     void authFetch('/api/catalogue')
       .then((res) => (res.ok ? res.json() : { templates: [] }))
-      .then((body) => setTemplates(body.templates ?? []))
+      .then((body) => {
+        setTemplates(body.templates ?? []);
+        setDesignPrice(
+          typeof body.customDesignPriceHalalas === 'number' ? body.customDesignPriceHalalas : null,
+        );
+      })
       .catch(() => undefined);
   }, [authFetch]);
 
@@ -196,9 +263,30 @@ export default function CardPage() {
     setDetails(current.cardDetails ?? '');
     setHasCardImage(current.hasCardImage);
     setCardVersion(current.cardImageVersion);
+    setHasQrBackground(current.hasQrBackground);
+    setQrVersion(current.qrBackgroundVersion);
   }, [current, eventId]);
 
   if (!current || current.id !== eventId) return <Spinner label={t('common.loading')} />;
+
+  const digits = locale === 'ar' ? 'arabic' : 'western';
+  const customPriceLabel =
+    designPrice && designPrice > 0
+      ? `+${formatMoney(designPrice, { digits })} ${t('checkout.currency')}`
+      : null;
+  const qrBackgroundUrl = hasQrBackground
+    ? apiUrl(`/api/events/${eventId}/qr-background?v=${qrVersion}`)
+    : null;
+  /*
+   * The design can be paid for here only once the event itself is: before
+   * that, the event's own checkout carries the design alongside the package.
+   */
+  const designOwed =
+    !!customRequest &&
+    customRequest.status !== 'CANCELLED' &&
+    !customRequest.billedAt &&
+    isEventPaid(current) &&
+    !!current.packageId;
 
   const save = async () => {
     setBusy(true);
@@ -243,7 +331,12 @@ export default function CardPage() {
           <Card className="flex flex-col gap-4 p-6">
             <span className="text-[13.5px] font-medium text-[#3D4741]">{t('card.chooseTitle')}</span>
 
-            <DesignModeChooser mode={mode} onChange={setMode} t={t} />
+            <DesignModeChooser
+              mode={mode}
+              onChange={setMode}
+              customPriceLabel={customPriceLabel}
+              t={t}
+            />
           </Card>
 
           {/* ── The chosen route's controls ──────────────────────────────── */}
@@ -267,6 +360,8 @@ export default function CardPage() {
               onBrief={setBrief}
               onRequest={() => void requestCustom()}
               onCancel={() => void cancelCustom()}
+              fixedPrice={designPrice}
+              onPay={designOwed ? () => void payForDesign() : null}
               busy={busy}
               locale={locale}
               t={t}
@@ -329,6 +424,65 @@ export default function CardPage() {
               </Button>
             </div>
           </Card>
+
+          {/* ── «خلفية الباركود» ──────────────────────────────────────────── */}
+          <Card className="flex flex-col gap-3.5 p-6">
+            <div className="flex flex-col gap-1">
+              <span className="text-[13.5px] font-medium text-[#3D4741]">
+                {t('card.qrBackgroundTitle')}
+              </span>
+              <span className="text-[12.5px] leading-relaxed text-ink-light">
+                {t('card.qrBackgroundHint')}
+              </span>
+            </div>
+
+            {/* The same composition the guest sees: backdrop around, QR on its
+                own white tile in the middle. */}
+            <div
+              className={`flex justify-center rounded-[18px] p-6 ${
+                qrBackgroundUrl ? 'bg-cover bg-center' : 'bg-surface-muted'
+              }`}
+              style={qrBackgroundUrl ? { backgroundImage: `url("${qrBackgroundUrl}")` } : undefined}
+            >
+              <div className="flex flex-col items-center gap-2 rounded-[16px] bg-white px-6 py-4 shadow-sh-1">
+                <div
+                  aria-hidden
+                  className="grid h-24 w-24 grid-cols-5 gap-1 rounded-[8px] border border-line-soft p-2"
+                >
+                  {Array.from({ length: 25 }, (_, i) => (
+                    <span
+                      key={i}
+                      className={[0, 1, 3, 5, 6, 8, 12, 14, 16, 18, 19, 20, 22, 24].includes(i) ? 'bg-ink' : ''}
+                    />
+                  ))}
+                </div>
+                <span className="text-[11.5px] text-ink-light">{t('card.qrBackgroundSample')}</span>
+              </div>
+            </div>
+
+            <input
+              ref={qrInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const chosen = e.target.files?.[0];
+                if (chosen) void uploadQrBackground(chosen);
+                e.target.value = '';
+              }}
+            />
+
+            <div className="flex flex-wrap gap-2.5">
+              <Button variant="secondary" disabled={busy} onClick={() => qrInput.current?.click()}>
+                {hasQrBackground ? t('card.qrBackgroundReplace') : t('card.qrBackgroundUpload')}
+              </Button>
+              {hasQrBackground && (
+                <Button variant="danger" disabled={busy} onClick={() => void removeQrBackground()}>
+                  {t('card.qrBackgroundRemove')}
+                </Button>
+              )}
+            </div>
+          </Card>
         </div>
 
         <CardPreview
@@ -354,9 +508,10 @@ export default function CardPage() {
 /**
  * «تصميم خاص» — the brief, and then the state of the job.
  *
- * Deliberately shows the *whole* pipeline, including the quoted price and that
- * it will be added to the invoice. A price agreed on a phone call and never
- * shown again is the kind of surprise that turns up at checkout.
+ * Deliberately shows the *whole* pipeline, including the price and that it
+ * will be added to the invoice. The price is fixed and shown before the host
+ * asks — «ميزة التصميم الخاص يكون لها سعر ثابت مكتوب» — rather than agreed on a
+ * phone call afterwards and first seen at checkout.
  */
 function CustomDesignPanel({
   request,
@@ -364,6 +519,8 @@ function CustomDesignPanel({
   onBrief,
   onRequest,
   onCancel,
+  fixedPrice,
+  onPay,
   busy,
   locale,
   t,
@@ -373,12 +530,19 @@ function CustomDesignPanel({
   onBrief: (value: string) => void;
   onRequest: () => void;
   onCancel: () => void;
+  /** The catalogue's fixed price, for a job not yet opened or not yet stamped. */
+  fixedPrice: number | null;
+  /** Set when the design is owed on an already-paid event. */
+  onPay: (() => void) | null;
   busy: boolean;
   locale: AppLocale;
   t: T;
 }) {
   const open = request && (request.status === 'REQUESTED' || request.status === 'IN_PROGRESS');
   const digits = locale === 'ar' ? 'arabic' : 'western';
+  // A job opened before prices were fixed carries none; the fixed price is
+  // what checkout will charge for it.
+  const price = request?.priceHalalas ?? fixedPrice;
 
   if (!request || request.status === 'CANCELLED') {
     return (
@@ -396,6 +560,14 @@ function CustomDesignPanel({
           placeholder={t('design.briefPlaceholder')}
           maxLength={2000}
         />
+
+        {fixedPrice !== null && fixedPrice > 0 && (
+          <p className="rounded-control bg-gold-light/60 px-3.5 py-3 text-[12.5px] leading-relaxed text-[#6E5420]">
+            {t('design.fixedPriceNote', {
+              price: `${formatMoney(fixedPrice, { digits })} ${t('checkout.currency')}`,
+            })}
+          </p>
+        )}
 
         <div className="flex justify-end">
           <Button disabled={busy} onClick={onRequest}>
@@ -439,22 +611,30 @@ function CustomDesignPanel({
         <div className="flex flex-col gap-1">
           <span className="text-[12.5px] text-ink-light">{t('design.price')}</span>
           <span className="text-[17px] font-semibold">
-            {request.priceHalalas === null
+            {price === null
               ? t('design.pricePending')
-              : `${formatMoney(request.priceHalalas, { digits })} ${t('checkout.currency')}`}
+              : `${formatMoney(price, { digits })} ${t('checkout.currency')}`}
           </span>
-          {request.priceHalalas !== null && (
+          {price !== null && (
             <span className="text-[12px] text-ink-faint">
               {request.billedAt ? t('design.priceBilled') : t('design.priceAtCheckout')}
             </span>
           )}
         </div>
 
-        {open && (
-          <Button variant="danger" disabled={busy} onClick={onCancel}>
-            {t('design.cancelCta')}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2.5">
+          {onPay && price !== null && price > 0 && (
+            <Button disabled={busy} onClick={onPay}>
+              {t('design.payNow')}
+            </Button>
+          )}
+          {/* Paid for: cancelling is the operator's call, not a button. */}
+          {open && !request.billedAt && (
+            <Button variant="danger" disabled={busy} onClick={onCancel}>
+              {t('design.cancelCta')}
+            </Button>
+          )}
+        </div>
       </div>
     </Card>
   );

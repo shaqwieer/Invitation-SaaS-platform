@@ -9,6 +9,7 @@ import {
 import { prisma } from '../../lib/prisma.js';
 import { audit } from '../../lib/audit.js';
 import { ConflictError, NotFoundError } from '../../lib/errors.js';
+import { getSettings } from '../settings/settings.service.js';
 
 /**
  * «تصميم خاص» — a design drawn for one host, priced for one host.
@@ -36,6 +37,18 @@ export function toDesignRequestView(request: CustomDesignRequest): DesignRequest
     createdAt: request.createdAt.toISOString(),
     updatedAt: request.updatedAt.toISOString(),
   };
+}
+
+/**
+ * «ميزة التصميم الخاص يكون لها سعر ثابت» — what a custom design costs.
+ *
+ * One figure, set by the operator in the admin panel and shown to the host
+ * before they ask, rather than a price agreed on a phone call afterwards. A
+ * request is stamped with it the moment it is opened, so a later change to the
+ * setting does not reprice a job the host already saw a number for.
+ */
+export async function customDesignPrice(): Promise<number> {
+  return (await getSettings()).customDesignPriceHalalas;
 }
 
 /**
@@ -99,6 +112,7 @@ export async function createRequest(
     data: {
       eventId: event.id,
       kind: 'CUSTOM',
+      priceHalalas: await customDesignPrice(),
       notes: input.notes ?? null,
       // The account phone is the sensible default — it is already verified and
       // it is the number the operator would have looked up anyway.
@@ -123,6 +137,69 @@ export async function createRequest(
   });
 
   return toDesignRequestView(request);
+}
+
+/**
+ * The wizard's «تصميم خاص», opened as a job the moment the event exists.
+ *
+ * The brief was typed in the wizard, before there was an event to hang it on,
+ * and the package step that follows bills the design — so the request has to
+ * exist by then, priced, or the checkout would sell the package alone and the
+ * operator would never hear about the design.
+ */
+export async function openCustomForNewEvent(
+  eventId: string,
+  notes: string | null,
+  actor: { id: string; phone: string },
+): Promise<void> {
+  const request = await prisma.customDesignRequest.create({
+    data: {
+      eventId,
+      kind: 'CUSTOM',
+      priceHalalas: await customDesignPrice(),
+      notes,
+      contactPhone: actor.phone,
+    },
+  });
+
+  await audit({
+    action: 'design_request.create',
+    actorId: actor.id,
+    eventId,
+    targetType: 'CustomDesignRequest',
+    targetId: request.id,
+  });
+}
+
+/**
+ * The host moved off «تصميم خاص» before paying for it.
+ *
+ * Billing follows the event's chosen route, so the charge already disappears
+ * from their next checkout. The job has to go too: left open, it sits in the
+ * operator's queue as a design to draw that nobody is going to pay for. A job
+ * already paid for is left alone — that is the host's purchase, not a draft.
+ */
+export async function withdrawUnbilledCustom(eventId: string, actorId: string): Promise<void> {
+  const { count } = await prisma.customDesignRequest.updateMany({
+    where: {
+      eventId,
+      kind: 'CUSTOM',
+      billedAt: null,
+      status: { in: OPEN_DESIGN_REQUEST_STATUSES },
+    },
+    data: { status: 'CANCELLED' },
+  });
+
+  if (count > 0) {
+    await audit({
+      action: 'design_request.withdraw',
+      actorId,
+      eventId,
+      targetType: 'Event',
+      targetId: eventId,
+      meta: { count },
+    });
+  }
 }
 
 /**
@@ -209,6 +286,13 @@ export async function cancelRequest(
   if (request.status === 'DELIVERED') {
     throw new ConflictError('Delivered designs cannot be cancelled', 'DESIGN_REQUEST_DELIVERED', {
       messageAr: 'تم تسليم التصميم — تواصل معنا لأي تعديل.',
+    });
+  }
+
+  // Paid for: cancelling here would quietly forfeit what the host bought.
+  if (request.billedAt) {
+    throw new ConflictError('Paid designs cannot be cancelled here', 'DESIGN_REQUEST_BILLED', {
+      messageAr: 'التصميم مدفوع — تواصل معنا لأي تعديل أو إلغاء.',
     });
   }
 
@@ -376,21 +460,32 @@ export async function deliverArtwork(
 /**
  * The design charge owed on an event, if any.
  *
- * Quoted and not yet carried by a paid order. Read at checkout so the agreed
- * price becomes a line item — and skipped once `billedAt` is stamped, so a
- * later upgrade order for the same event cannot charge for the design twice.
+ * Only while the event is on the «تصميم خاص» route: a host who moved to a
+ * template or their own upload before paying is not billed for a design they
+ * walked away from. Then the latest custom job not yet carried by a paid order
+ * — open or delivered — at the price stamped on it, or today's fixed price for
+ * a job opened before prices were fixed. Skipped once `billedAt` is stamped, so
+ * a later order for the same event cannot charge for the design twice.
  */
-export async function pendingCharge(eventId: string): Promise<CustomDesignRequest | null> {
-  return prisma.customDesignRequest.findFirst({
+export async function pendingCharge(
+  event: Pick<Event, 'id' | 'cardDesignMode'>,
+): Promise<{ id: string; priceHalalas: number } | null> {
+  if (event.cardDesignMode !== 'CUSTOM_REQUEST') return null;
+
+  const request = await prisma.customDesignRequest.findFirst({
     where: {
-      eventId,
+      eventId: event.id,
       // Tailoring a chosen template is included in the package and has no price
       // to charge; only a from-scratch design does.
       kind: 'CUSTOM',
       billedAt: null,
-      status: { in: ['IN_PROGRESS', 'DELIVERED'] },
-      priceHalalas: { gt: 0 },
+      status: { in: ['REQUESTED', 'IN_PROGRESS', 'DELIVERED'] },
     },
     orderBy: { createdAt: 'desc' },
   });
+
+  if (!request) return null;
+
+  const priceHalalas = request.priceHalalas ?? (await customDesignPrice());
+  return priceHalalas > 0 ? { id: request.id, priceHalalas } : null;
 }

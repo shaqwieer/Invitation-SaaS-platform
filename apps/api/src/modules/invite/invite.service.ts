@@ -3,6 +3,7 @@ import type { Event, Guest, Invitation, Template } from '@prisma/client';
 import {
   canRespond,
   checkCompanions,
+  buildInviteUrl,
   guestDisplayName,
   seatsFor,
   statusAfterOpen,
@@ -14,6 +15,7 @@ import { prisma } from '../../lib/prisma.js';
 import { templatePreviewUrl } from '../../lib/templatePreview.js';
 import { env } from '../../config/env.js';
 import { signQrToken } from '../../lib/qr.js';
+import { buildIcs } from '../../lib/ics.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../lib/errors.js';
 
 /** Everything `resolveArtwork` needs of a template, plus the key the guest page reads. */
@@ -131,6 +133,9 @@ function toPublic(invitation: LoadedInvitation): PublicInvitation {
       customCardUrl: event.customCardUrl,
       templateKey: event.template?.key ?? null,
       cardArtworkUrl: resolveArtwork(event),
+      qrBackgroundUrl: event.qrBackgroundMime
+        ? `/api/events/${event.id}/qr-background?v=${event.qrBackgroundVersion}`
+        : null,
       rsvpDeadline: event.rsvpDeadline?.toISOString() ?? null,
       sectionMode: event.sectionMode,
     },
@@ -385,4 +390,25 @@ export async function qrTokenFor(
     guestName: guestDisplayName(invitation.guest.name),
     displayCode: invitation.displayCode,
   };
+}
+
+/**
+ * «أضف تذكيرًا» — the event as a calendar file, with its reminders set.
+ *
+ * Open to any holder of the token, answered or not: a guest still deciding is
+ * exactly who benefits from a reminder, and the file says nothing the
+ * invitation page does not already show them.
+ */
+export async function calendarFor(token: string): Promise<string> {
+  const { id, event } = await load(token);
+  const url = buildInviteUrl(env().PUBLIC_WEB_URL, token);
+
+  return buildIcs({
+    uid: `${id}@${new URL(env().PUBLIC_WEB_URL).host}`,
+    title: event.title,
+    startsAt: event.startsAt,
+    endsAt: event.endsAt,
+    location: [event.venueName, event.venueAddress].filter(Boolean).join('، ') || null,
+    url,
+  });
 }

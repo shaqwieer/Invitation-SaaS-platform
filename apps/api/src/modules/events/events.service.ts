@@ -5,7 +5,11 @@ import { prisma } from '../../lib/prisma.js';
 import { audit } from '../../lib/audit.js';
 import { logger } from '../../lib/logger.js';
 import { BadRequestError, NotFoundError, ValidationError } from '../../lib/errors.js';
-import { ensureTemplateTailoring } from '../design/design.service.js';
+import {
+  ensureTemplateTailoring,
+  openCustomForNewEvent,
+  withdrawUnbilledCustom,
+} from '../design/design.service.js';
 
 /**
  * Re-check the date relationships against the *merged* event.
@@ -29,22 +33,19 @@ function assertDateOrder(startsAt: Date, endsAt?: Date | null, rsvpDeadline?: Da
   }
 }
 
-/** Referenced catalogue rows must exist and be active, or the wizard silently loses them. */
-async function assertCatalogueRefs(templateId?: string | null, packageId?: string | null) {
+/**
+ * A referenced template must exist and be active, or the wizard silently loses it.
+ *
+ * Packages are not checked here because a host cannot set one: the package is
+ * what payment buys, and only settlement or the admin panel attaches it.
+ */
+async function assertCatalogueRefs(templateId?: string | null) {
   if (templateId) {
     const template = await prisma.template.findFirst({
       where: { id: templateId, isActive: true },
       select: { id: true },
     });
     if (!template) throw new BadRequestError('Unknown template', 'TEMPLATE_NOT_FOUND');
-  }
-
-  if (packageId) {
-    const pkg = await prisma.package.findFirst({
-      where: { id: packageId, isActive: true },
-      select: { id: true },
-    });
-    if (!pkg) throw new BadRequestError('Unknown package', 'PACKAGE_NOT_FOUND');
   }
 }
 
@@ -67,22 +68,26 @@ export function toEventDto<
     scannerPasswordHash: string | null;
     cardImageData?: Uint8Array | null;
     cardImageMime?: string | null;
+    qrBackgroundData?: Uint8Array | null;
+    qrBackgroundMime?: string | null;
   },
 >(event: T) {
   // cardImageData is dropped, not just hidden: left in, Prisma's Bytes would be
   // JSON-serialised into every event response — megabytes of base64 on a
-  // payload the dashboard fetches on a timer. Clients get a URL instead.
-  const { scannerPasswordHash, cardImageData, ...rest } = event;
+  // payload the dashboard fetches on a timer. Clients get a URL instead. The QR
+  // backdrop is the same kind of column and leaves the same way.
+  const { scannerPasswordHash, cardImageData, qrBackgroundData, ...rest } = event;
   return {
     ...rest,
     hasScannerPassword: scannerPasswordHash !== null,
     hasCardImage: !!cardImageData && !!event.cardImageMime,
+    hasQrBackground: !!qrBackgroundData && !!event.qrBackgroundMime,
   };
 }
 
 export async function createEvent(hostId: string, input: CreateEventInput, hostPhone: string) {
   assertDateOrder(input.startsAt, input.endsAt, input.rsvpDeadline);
-  await assertCatalogueRefs(input.templateId, input.packageId);
+  await assertCatalogueRefs(input.templateId);
 
   const event = await prisma.event.create({
     data: {
@@ -102,7 +107,6 @@ export async function createEvent(hostId: string, input: CreateEventInput, hostP
       venueMapUrl: input.venueMapUrl ?? null,
       cardDesignMode: input.cardDesignMode,
       templateId: input.templateId ?? null,
-      packageId: input.packageId ?? null,
       cardColor: input.cardColor,
       cardTitleFont: input.cardTitleFont,
       customCardUrl: input.customCardUrl ?? null,
@@ -127,6 +131,16 @@ export async function createEvent(hostId: string, input: CreateEventInput, hostP
       });
     } catch (err) {
       logger.warn({ err, eventId: event.id }, 'could not queue template tailoring');
+    }
+  }
+
+  // «تصميم خاص» chosen in the wizard: the brief rides along as the job's notes,
+  // and the job carries the fixed price the package step is about to bill.
+  if (event.cardDesignMode === 'CUSTOM_REQUEST') {
+    try {
+      await openCustomForNewEvent(event.id, event.cardDetails, { id: hostId, phone: hostPhone });
+    } catch (err) {
+      logger.warn({ err, eventId: event.id }, 'could not open the custom design request');
     }
   }
 
@@ -174,7 +188,7 @@ export async function updateEvent(
     input.endsAt === undefined ? current.endsAt : input.endsAt,
     input.rsvpDeadline === undefined ? current.rsvpDeadline : input.rsvpDeadline,
   );
-  await assertCatalogueRefs(input.templateId, input.packageId);
+  await assertCatalogueRefs(input.templateId);
 
   const { scannerPassword, ...rest } = input;
 
@@ -208,6 +222,14 @@ export async function updateEvent(
       });
     } catch (err) {
       logger.warn({ err, eventId: event.id }, 'could not queue template tailoring');
+    }
+  }
+
+  if (current.cardDesignMode === 'CUSTOM_REQUEST' && event.cardDesignMode !== 'CUSTOM_REQUEST') {
+    try {
+      await withdrawUnbilledCustom(event.id, actorId);
+    } catch (err) {
+      logger.warn({ err, eventId: event.id }, 'could not withdraw the custom design request');
     }
   }
 

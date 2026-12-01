@@ -65,6 +65,19 @@ export class ConflictError extends AppError {
   }
 }
 
+/**
+ * The event has not been paid for, so the thing asked for is not available.
+ *
+ * 402 rather than 403: nothing about the caller is wrong — the same request
+ * succeeds the moment the order settles — and the web app keys its «أكمل
+ * الدفع» prompt off this status rather than parsing a message.
+ */
+export class PaymentRequiredError extends AppError {
+  constructor(message = 'Payment required', code = 'PAYMENT_REQUIRED', details?: unknown) {
+    super(code, 402, message, details);
+  }
+}
+
 export class TooManyRequestsError extends AppError {
   constructor(message = 'Too many requests', code = 'RATE_LIMITED') {
     super(code, 429, message);

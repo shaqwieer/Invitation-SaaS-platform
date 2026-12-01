@@ -55,6 +55,8 @@ beforeEach(async () => {
   host = await loginAs(app, hostUser);
   intruder = await loginAs(app, otherUser);
   event = await createEvent(hostUser.id);
+  // Paid for: a batch mints working links, which an unpaid event may not.
+  await attachPackage(event.id, 500);
 });
 
 async function makeBatch(count = 3) {

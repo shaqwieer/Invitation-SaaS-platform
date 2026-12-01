@@ -134,6 +134,27 @@ export function createInviteRouter(limiters: RateLimiters): Router {
     },
   );
 
+  /** «أضف تذكيرًا» — an .ics with the event and two alarms, for the phone's calendar. */
+  router.get(
+    '/:token/event.ics',
+    limiters.inviteLookup,
+    validate(inviteTokenParamSchema, 'params'),
+    async (req, res, next) => {
+      try {
+        const ics = await invite.calendarFor(req.params.token!);
+
+        res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, private');
+        // Inline: iOS Safari offers «Add to Calendar» for an inline calendar
+        // file, and only downloads one sent as an attachment.
+        res.setHeader('Content-Disposition', 'inline; filename="invitation.ics"');
+        res.send(ics);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   /** «حفظ كصورة» — a downloadable PNG. */
   router.get(
     '/:token/qr.png',

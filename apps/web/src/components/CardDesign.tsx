@@ -44,10 +44,16 @@ export const DESIGN_MODES: DesignMode[] = ['TEMPLATE', 'CUSTOM_REQUEST', 'UPLOAD
 export function DesignModeChooser({
   mode,
   onChange,
+  customPriceLabel,
   t,
 }: {
   mode: DesignMode;
   onChange: (mode: DesignMode) => void;
+  /**
+   * «+٦٩ ر.س» on the custom option — the fixed price, said up front rather than
+   * «بسعر خاص» and a phone call. Omitted until the catalogue has answered.
+   */
+  customPriceLabel?: string | null;
   t: T;
 }) {
   return (
@@ -64,7 +70,14 @@ export function DesignModeChooser({
               : 'border-line-soft bg-surface hover:border-line-strong'
           }`}
         >
-          <span className="text-[14.5px] font-semibold">{t(`card.mode.${value}`)}</span>
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[14.5px] font-semibold">{t(`card.mode.${value}`)}</span>
+            {value === 'CUSTOM_REQUEST' && customPriceLabel && (
+              <span className="rounded-chip bg-gold-light px-2.5 py-0.5 text-[12px] font-semibold text-[#6E5420]">
+                {customPriceLabel}
+              </span>
+            )}
+          </span>
           <span className="text-[12.5px] leading-relaxed text-ink-light">
             {t(`card.mode.${value}.hint`)}
           </span>

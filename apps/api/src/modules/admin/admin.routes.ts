@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import { hash as argonHash } from '@node-rs/argon2';
 import {
   adminListQuerySchema,
   adminUpdateEventSchema,
   designRequestStatusSchema,
   isLegalSlug,
+  resetUserPasswordSchema,
   updateDesignRequestSchema,
   updateLegalDocumentSchema,
   updateUserSchema,
@@ -13,6 +15,7 @@ import {
   type AdminUpdateEventInput,
   type LegalSlug,
   type PlatformStats,
+  type ResetUserPasswordInput,
   type UpdateDesignRequestInput,
   type UpdateLegalDocumentInput,
   type UpdateUserInput,
@@ -35,6 +38,7 @@ import {
   updateSettings,
 } from '../settings/settings.service.js';
 import * as design from '../design/design.service.js';
+import { revokeAllUserTokens } from '../auth/tokens.js';
 import {
   listAdminLegalDocuments,
   toAdminLegalDocument,
@@ -310,6 +314,55 @@ export function createAdminRouter(): Router {
       next(err);
     }
   });
+
+  /**
+   * «استعادة كلمة المرور» — set a new password for a host who lost theirs.
+   *
+   * Every session the account holds is revoked in the same breath. A reset is
+   * usually "I forgot it", but it is sometimes "someone else has it", and only
+   * the second case is dangerous — so it is the one the route is built for: the
+   * old password stops working *and* anyone already signed in with it is out.
+   *
+   * The admin's own account is excluded. Resetting it here would end the very
+   * session making the request, and an operator who forgot their own password
+   * has a second admin, or the database, to fall back on.
+   */
+  router.post(
+    '/users/:userId/password',
+    validate(resetUserPasswordSchema),
+    async (req, res, next) => {
+      try {
+        if (req.params.userId === req.user!.id) {
+          throw new BadRequestError(
+            'Change your own password from your account, not the admin panel',
+            'ADMIN_SELF_RESET',
+          );
+        }
+
+        const { password } = req.body as ResetUserPasswordInput;
+        const user = await prisma.user.update({
+          where: { id: req.params.userId! },
+          data: { passwordHash: await argonHash(password) },
+          select: { id: true },
+        });
+
+        await revokeAllUserTokens(user.id);
+
+        // The password itself is never logged — only that it changed and who
+        // changed it.
+        await audit({
+          action: 'admin.user_password_reset',
+          actorId: req.user!.id,
+          targetType: 'User',
+          targetId: user.id,
+        });
+
+        res.status(204).end();
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
 
   // ── Events ─────────────────────────────────────────────────────────────────
   router.get('/events', validate(adminListQuerySchema, 'query'), async (req, res, next) => {

@@ -329,6 +329,14 @@ model Event {
   /// Bumped on every write so a replaced card busts any cache holding the old one.
   cardImageVersion Int     @default(0)
 
+  /// «خلفية الباركود» — the host's backdrop for the guest's door pass.
+  ///
+  /// Stored like the card artwork, for the same reason. Drawn around the QR,
+  /// never under it: the code keeps its white tile so a scanner can read it.
+  qrBackgroundData    Bytes?
+  qrBackgroundMime    String?
+  qrBackgroundVersion Int     @default(0)
+
   /// Guests may change their answer until this moment.
   rsvpDeadline DateTime?
   /// Default companion allowance applied to newly added guests.

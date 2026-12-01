@@ -115,6 +115,31 @@ interface BuildOptions {
   keyGenerator?: (req: KeyedRequest) => string;
   /** Count only failures — used where success is a legitimate, repeated action. */
   failuresOnly?: boolean;
+  skip?: (req: KeyedRequest) => boolean;
+}
+
+/** Loopback and the RFC 1918 ranges Docker hands its bridge networks. */
+const PRIVATE_ADDRESS =
+  /^(?:::ffff:)?(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)|^::1$/;
+
+/**
+ * A request from the web container's own server-side render, not a visitor.
+ *
+ * Next.js renders every page by calling `/api/settings` (and the landing page
+ * `/api/catalogue` and `/api/legal`) from inside the compose network. Those
+ * calls carry no `X-Forwarded-For`, so they all arrived as one client — the web
+ * container — and shared a single 300-per-15-minutes bucket for the whole site.
+ * One crawler burst emptied it, and for the next quarter-hour every visitor was
+ * served fallback branding (with the wrong design price) and an empty price
+ * list: 31,926 such refusals on yahlainvite in the six weeks to 2026-12-01.
+ *
+ * Safe to exempt because it cannot be forged from outside. The API publishes
+ * on 127.0.0.1 only, so the internet reaches it through nginx, and nginx always
+ * appends `X-Forwarded-For` — with `trust proxy` set, `req.ip` is then the
+ * visitor, never a private address.
+ */
+export function isInternalRequest(req: KeyedRequest): boolean {
+  return !req.get('x-forwarded-for') && !!req.ip && PRIVATE_ADDRESS.test(req.ip);
 }
 
 function build(
@@ -129,6 +154,7 @@ function build(
     legacyHeaders: false,
     ...(options.keyGenerator ? { keyGenerator: options.keyGenerator as never } : {}),
     ...(options.failuresOnly ? { skipSuccessfulRequests: true } : {}),
+    ...(options.skip ? { skip: options.skip as never } : {}),
     // Route through the app's error pipeline so the body shape matches every
     // other error the client has to handle.
     handler: (_req, _res, next) => {
@@ -187,6 +213,6 @@ export function createRateLimiters(config: RateLimitConfig = DEFAULT_RATE_LIMITS
       failuresOnly: true,
       keyGenerator: (req) => `${req.ip ?? 'unknown'}:${req.params?.eventId ?? 'none'}`,
     }),
-    general: build(config.general, 'RATE_LIMITED'),
+    general: build(config.general, 'RATE_LIMITED', { skip: isInternalRequest }),
   };
 }

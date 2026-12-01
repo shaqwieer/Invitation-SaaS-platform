@@ -60,3 +60,71 @@ export function normaliseUrl(value: string | null | undefined): string | null {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
   return `https://${trimmed.replace(/^\/+/, '')}`;
 }
+
+export interface EventDetailsDraft {
+  title: string;
+  hostName: string;
+  partnerName: string;
+  startsAt: string | null;
+  endsAt: string | null;
+  venueMapUrl: string;
+  defaultCompanions: number;
+}
+
+/**
+ * The server's rules, checked before the request — keyed by field, valued by
+ * a message key.
+ *
+ * The wizard used to find out only on submit, and then said nothing more useful
+ * than «تعذّر إنشاء المناسبة». Ninety-six such refusals reached yahlainvite in a
+ * month; the commonest was an end time before the start, which an iPhone
+ * produces on its own: tapping the empty «وقت الانتهاء» fills in *now*, weeks
+ * before the default start. Every one of them is visible here, next to the
+ * field, before the host has gone anywhere.
+ */
+export function checkEventDetails(draft: EventDetailsDraft): Record<string, string> {
+  const errors: Record<string, string> = {};
+
+  if (draft.title.trim().length < 2) errors.title = 'event.err.titleShort';
+  if (draft.hostName.trim().length < 2) errors.hostName = 'event.err.hostShort';
+
+  const partner = draft.partnerName.trim();
+  if (partner.length > 0 && partner.length < 2) errors.partnerName = 'event.err.partnerShort';
+
+  const start = draft.startsAt ? new Date(draft.startsAt).getTime() : NaN;
+  if (!Number.isFinite(start)) errors.startsAt = 'event.err.startInvalid';
+
+  if (draft.endsAt) {
+    const end = new Date(draft.endsAt).getTime();
+    if (Number.isFinite(start) && Number.isFinite(end) && end <= start) {
+      errors.endsAt = 'event.err.endsBeforeStart';
+    }
+  }
+
+  const companions = draft.defaultCompanions;
+  if (!Number.isInteger(companions) || companions < 0 || companions > 20) {
+    errors.defaultCompanions = 'event.err.companions';
+  }
+
+  const map = normaliseUrl(draft.venueMapUrl);
+  if (map) {
+    try {
+      new URL(map);
+    } catch {
+      errors.venueMapUrl = 'event.err.mapUrl';
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Digits from either keyboard, as a number — or NaN for anything else.
+ *
+ * An Arabic keyboard types «٢», which `Number()` reads as NaN, and NaN travels
+ * in JSON as `null` — a validation error against a field that looks filled in.
+ */
+export function parseCount(value: string): number {
+  const western = value.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).trim();
+  return western === '' ? 0 : Number(western);
+}

@@ -151,16 +151,34 @@ export async function createOrder(
    * Skipped once billed, so an upgrade order later in the same event does not
    * charge for the design a second time.
    */
-  const designCharge = await pendingDesignCharge(event.id);
+  const designCharge = await pendingDesignCharge(event);
+
+  /*
+   * The package the event already has, already paid for, is not sold again.
+   *
+   * This is what a design bought *after* the event was paid for needs: the host
+   * picks «تصميم خاص» on the card page of a live event, and the order that
+   * follows carries the design alone. Without it the only way to pay for the
+   * design would be to buy the same package a second time.
+   */
+  const packageAlreadyPaid =
+    event.packageId === pkg.id &&
+    (await prisma.order.count({
+      where: { eventId: event.id, packageId: pkg.id, status: 'PAID' },
+    })) > 0;
 
   const lineItems: OrderLineItem[] = [
-    {
-      key: `package:${pkg.key}`,
-      labelAr: pkg.nameAr,
-      labelEn: pkg.nameEn,
-      unitPrice: pkg.priceHalalas,
-      quantity: 1,
-    },
+    ...(packageAlreadyPaid
+      ? []
+      : [
+          {
+            key: `package:${pkg.key}`,
+            labelAr: pkg.nameAr,
+            labelEn: pkg.nameEn,
+            unitPrice: pkg.priceHalalas,
+            quantity: 1,
+          },
+        ]),
     ...addons
       .filter((addon) => addon.priceHalalas > 0)
       .map((addon) => ({
@@ -184,6 +202,14 @@ export async function createOrder(
   ];
 
   const totals = computeOrderTotals({ lineItems, vatRate: env().VAT_RATE });
+
+  // Nothing left to sell: the package is paid for and no design is owed. An
+  // empty order would still go to the gateway, which refuses a zero amount.
+  if (lineItems.length === 0) {
+    throw new ConflictError('Nothing to pay for on this event', 'NOTHING_TO_PAY', {
+      messageAr: 'هذه الباقة مدفوعة لهذه المناسبة، ولا يوجد شيء مستحق للدفع.',
+    });
+  }
 
   // One live checkout per event: an abandoned attempt should not sit around
   // looking payable next to the one the host is actually completing.

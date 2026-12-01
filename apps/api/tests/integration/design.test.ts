@@ -462,8 +462,25 @@ describe('billing the quoted design', () => {
     });
     expect(stillOnce.billedAt?.getTime()).toBe(billedOnce.billedAt?.getTime());
 
-    // …and a second order for the same event must not charge for it again.
-    const upgrade = await checkout();
+    // …a second order for the same, already-paid package has nothing left to
+    // sell, so it is refused rather than charging the package again…
+    const pkg = await prisma.package.findUniqueOrThrow({ where: { key: 'design-test' } });
+    const again = await request(app)
+      .post('/api/orders')
+      .set(...host.auth())
+      .send({ eventId: event.id, packageId: pkg.id, addonTemplateIds: [] })
+      .expect(409);
+    expect(again.body.error.code).toBe('NOTHING_TO_PAY');
+
+    // …and an upgrade to a bigger package must not charge for the design again.
+    const bigger = await prisma.package.create({
+      data: { key: 'design-test-big', nameAr: 'باقة أكبر', nameEn: 'Bigger', guestCap: 500, priceHalalas: 49_900 },
+    });
+    const upgrade = await request(app)
+      .post('/api/orders')
+      .set(...host.auth())
+      .send({ eventId: event.id, packageId: bigger.id, addonTemplateIds: [] })
+      .expect(201);
     expect(
       upgrade.body.order.lineItems.some((item: { key: string }) =>
         item.key.startsWith('custom-design:'),

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   formatMoney,
@@ -89,7 +89,7 @@ interface AdminEvent {
   startsAt: string;
   guestCapOverride: number | null;
   host: { id: string; name: string; phone: string };
-  package: { nameAr: string; guestCap: number } | null;
+  package: { id: string; nameAr: string; guestCap: number } | null;
   _count: { guests: number };
 }
 
@@ -167,6 +167,12 @@ export default function AdminPage() {
   const [rows, setRows] = useState<unknown[]>([]);
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  /** «استعادة كلمة المرور» — whose row is open, what is typed, and the result. */
+  const [resetFor, setResetFor] = useState<string | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetDone, setResetDone] = useState<{ userId: string; password: string } | null>(null);
+  /** Packages an operator can attach to an event from the events tab. */
+  const [packageOptions, setPackageOptions] = useState<Array<{ id: string; nameAr: string }>>([]);
 
   const digits = locale === 'ar' ? 'arabic' : 'western';
   const n = (value: number) => displayNumber(value, locale);
@@ -216,6 +222,51 @@ export default function AdminPage() {
     },
     [authFetch, load, t],
   );
+
+  /**
+   * Set a new password for a host who lost theirs.
+   *
+   * There is no SMS provider, so the OTP route a host would use on their own
+   * does not reach them; this is the way back in. The API also signs the
+   * account out everywhere, and the new password is shown once so the
+   * operator can read it out.
+   */
+  const resetUserPassword = useCallback(
+    async (id: string) => {
+      setError(null);
+      const password = resetPassword;
+      const res = await authFetch(`/api/admin/users/${id}/password`, {
+        method: 'POST',
+        body: JSON.stringify({ password }),
+      });
+
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        setError(
+          payload?.error?.code === 'ADMIN_SELF_RESET'
+            ? t('admin.resetSelf')
+            : payload?.error?.code === 'VALIDATION_ERROR'
+              ? t('admin.resetTooShort')
+              : t('admin.updateFailed'),
+        );
+        return;
+      }
+
+      setResetDone({ userId: id, password });
+      setResetFor(null);
+      setResetPassword('');
+    },
+    [authFetch, resetPassword, t],
+  );
+
+  // The events tab's package column needs the catalogue, active or not — an
+  // event may sit on a retired package, and the select has to be able to say so.
+  useEffect(() => {
+    if (user?.role !== 'ADMIN' || tab !== 'events') return;
+    void authFetch('/api/admin/packages')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => body && setPackageOptions(body.packages ?? []));
+  }, [user, tab, authFetch]);
 
   /** Catalogue upsert — packages and templates share one shape of call. */
   const upsertCatalogue = useCallback(
@@ -391,7 +442,8 @@ export default function AdminPage() {
               headers={[t('auth.phone'), t('admin.role'), t('admin.events'), t('admin.status'), '']}
             >
               {(rows as AdminUser[]).map((row) => (
-                <tr key={row.id} className="border-t border-[#F2F0EA]">
+                <Fragment key={row.id}>
+                <tr className="border-t border-[#F2F0EA]">
                   <Cell>
                     <div className="flex flex-col gap-1">
                       <span className="font-medium">{row.name}</span>
@@ -417,9 +469,67 @@ export default function AdminPage() {
                       <Action danger onClick={() => patchUser(row.id, { isActive: !row.isActive })}>
                         {row.isActive ? t('admin.disable') : t('admin.enable')}
                       </Action>
+                      <Action
+                        onClick={() => {
+                          setResetDone(null);
+                          setResetPassword('');
+                          setResetFor(resetFor === row.id ? null : row.id);
+                        }}
+                      >
+                        {t('admin.resetPassword')}
+                      </Action>
                     </div>
                   </Cell>
                 </tr>
+                {resetFor === row.id && (
+                  <tr className="bg-surface-muted">
+                    <td colSpan={5} className="px-5 py-4">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-[13px] text-ink-muted">
+                          {t('admin.resetFor', { name: row.name })}
+                        </span>
+                        <CellInput
+                          dir="ltr"
+                          autoComplete="new-password"
+                          value={resetPassword}
+                          onChange={(e) => setResetPassword(e.target.value)}
+                          placeholder={t('admin.resetPlaceholder')}
+                          className="w-52"
+                        />
+                        <Action
+                          onClick={() =>
+                            setResetPassword(
+                              // Readable over the phone: no 0/O or 1/l pairs.
+                              Array.from(crypto.getRandomValues(new Uint32Array(10)), (n) =>
+                                'abcdefghjkmnpqrstuvwxyz23456789'.charAt(n % 31),
+                              ).join(''),
+                            )
+                          }
+                        >
+                          {t('admin.resetGenerate')}
+                        </Action>
+                        <Action
+                          disabled={resetPassword.length < 8}
+                          onClick={() => void resetUserPassword(row.id)}
+                        >
+                          {t('admin.resetSave')}
+                        </Action>
+                        <Action onClick={() => setResetFor(null)}>{t('common.cancel')}</Action>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                {resetDone?.userId === row.id && (
+                  <tr className="bg-status-confirmedBg">
+                    <td colSpan={5} className="px-5 py-4 text-[13px] text-status-confirmedFg">
+                      {t('admin.resetDone', { name: row.name })}{' '}
+                      <span dir="ltr" className="font-latin font-semibold">
+                        {resetDone.password}
+                      </span>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </Table>
           )}
@@ -430,9 +540,9 @@ export default function AdminPage() {
                 t('admin.events'),
                 t('admin.host'),
                 t('admin.guests'),
+                t('admin.package'),
                 t('admin.cap'),
                 t('admin.status'),
-                '',
               ]}
             >
               {(rows as AdminEvent[]).map((row) => (
@@ -447,6 +557,26 @@ export default function AdminPage() {
                     </div>
                   </Cell>
                   <Cell>{n(row._count.guests)}</Cell>
+                  <Cell>
+                    {/* «ادفع أولًا» makes an event without a package unusable,
+                        so this is also how an operator activates one by hand —
+                        a bank transfer, a comped event, a test. */}
+                    <CellSelect
+                      value={row.package?.id ?? ''}
+                      onChange={(e) =>
+                        void patchEvent(row.id, {
+                          packageId: e.target.value === '' ? null : e.target.value,
+                        })
+                      }
+                    >
+                      <option value="">{t('admin.noPackage')}</option>
+                      {packageOptions.map((pkg) => (
+                        <option key={pkg.id} value={pkg.id}>
+                          {pkg.nameAr}
+                        </option>
+                      ))}
+                    </CellSelect>
+                  </Cell>
                   <Cell>
                     {/* Editable in place: granting headroom is the single most
                         common support action and does not deserve a dialog. */}
@@ -478,7 +608,6 @@ export default function AdminPage() {
                       ))}
                     </select>
                   </Cell>
-                  <Cell>{null}</Cell>
                 </tr>
               ))}
             </Table>

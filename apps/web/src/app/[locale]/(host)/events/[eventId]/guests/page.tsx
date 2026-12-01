@@ -21,7 +21,7 @@ import {
 } from '@da3wa/shared';
 import { useAuth } from '@/lib/auth';
 import { useEvents } from '@/components/EventContext';
-import { browserApiBase } from '@/lib/api';
+import { apiErrorMessage, browserApiBase } from '@/lib/api';
 import {
   Button,
   Card,
@@ -125,6 +125,11 @@ export default function GuestsPage() {
   >([]);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  /** «تذكير بالمناسبة» — the audience picker, then the queue it produced. */
+  const [reminding, setReminding] = useState(false);
+  const [reminderLinks, setReminderLinks] = useState<
+    Array<{ guestId: string; guestName: string; whatsappUrl: string }>
+  >([]);
 
   // Typing shouldn't fire a request per keystroke.
   useEffect(() => {
@@ -268,6 +273,39 @@ export default function GuestsPage() {
     [authFetch, eventId, load, locale, t],
   );
 
+  /**
+   * Build one reminder link per guest in the chosen audience.
+   *
+   * Through WhatsApp from the host's own number, like every other message here —
+   * so «تذكير» is two taps the host makes when they choose, not something that
+   * goes out on its own. Without the Business API nothing can.
+   */
+  const remind = useCallback(
+    async (audience: 'CONFIRMED' | 'PENDING') => {
+      setBusy(true);
+      try {
+        const res = await authFetch(`/api/events/${eventId}/guests/remind`, {
+          method: 'POST',
+          body: JSON.stringify({ audience, locale }),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          setToast({ tone: 'error', text: apiErrorMessage(body, t('common.genericError')) });
+          return;
+        }
+        const links = body.links ?? [];
+        if (links.length === 0) {
+          setToast({ tone: 'error', text: t('remind.none') });
+          return;
+        }
+        setReminderLinks(links);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [authFetch, eventId, locale, t],
+  );
+
   const sendSelected = useCallback(async () => {
     setBusy(true);
     try {
@@ -365,6 +403,9 @@ export default function GuestsPage() {
             <LinkButton href={`/${locale}/events/${eventId}/guests/import`} size="sm">
               {t('guests.import')}
             </LinkButton>
+            <Button size="sm" variant="secondary" onClick={() => setReminding(true)}>
+              {t('remind.cta')}
+            </Button>
             <Button size="sm" onClick={() => setAdding(true)}>
               {t('guests.add')}
             </Button>
@@ -703,6 +744,56 @@ export default function GuestsPage() {
           }
         >
           <SendQueue links={bulkLinks} locale={locale} t={t} />
+        </Modal>
+      )}
+
+      {reminding && (
+        <Modal
+          title={t('remind.title')}
+          description={reminderLinks.length > 0 ? t('dash.sendBody') : t('remind.body')}
+          onClose={() => {
+            setReminding(false);
+            setReminderLinks([]);
+          }}
+          footer={
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setReminding(false);
+                setReminderLinks([]);
+              }}
+            >
+              {t('common.close')}
+            </Button>
+          }
+        >
+          {reminderLinks.length > 0 ? (
+            <SendQueue links={reminderLinks} locale={locale} t={t} />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {(
+                [
+                  ['CONFIRMED', counts?.CONFIRMED ?? 0],
+                  ['PENDING', (counts?.SENT ?? 0) + (counts?.OPENED ?? 0)],
+                ] as const
+              ).map(([audience, count]) => (
+                <button
+                  key={audience}
+                  type="button"
+                  disabled={busy || count === 0}
+                  onClick={() => void remind(audience)}
+                  className="flex flex-col gap-1.5 rounded-card border border-line-soft bg-surface p-4 text-start transition-colors hover:border-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="text-[14.5px] font-semibold">
+                    {t(`remind.audience.${audience}`, { count: displayNumber(count, locale) })}
+                  </span>
+                  <span className="text-[12.5px] leading-relaxed text-ink-light">
+                    {t(`remind.audience.${audience}.hint`)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </Modal>
       )}
 

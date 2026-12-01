@@ -113,6 +113,17 @@ export default function LoginPage() {
   return (
     <main className="grid min-h-screen lg:grid-cols-2">
       <div className="flex flex-col justify-center gap-5 px-8 py-12 lg:px-16">
+        {/* «زر للعودة للصفحة الرئيسية» — a visitor who tapped «دخول» by
+            mistake, or came to read the prices first, had no way back but the
+            browser's own button, which WhatsApp's in-app browser hides. */}
+        <Link
+          href={`/${locale}`}
+          className="inline-flex items-center gap-1.5 self-start rounded-[9px] border border-line px-3 py-2 text-[13px] text-ink-muted hover:border-line-strong hover:text-ink"
+        >
+          <span aria-hidden>{locale === 'ar' ? '→' : '←'}</span>
+          {t('auth.backHome')}
+        </Link>
+
         <Logo locale={locale} nameClassName="text-xl font-semibold" className="mb-1" />
 
         <div className="flex max-w-md gap-1 rounded-control bg-surface-sand p-1">

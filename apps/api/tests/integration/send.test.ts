@@ -37,6 +37,9 @@ beforeEach(async () => {
   const [a, b] = await Promise.all([createUser(), createUser()]);
   [hostA, hostB] = await Promise.all([loginAs(app, a), loginAs(app, b)]);
   [eventA, eventB] = await Promise.all([createEvent(a.id), createEvent(b.id)]);
+  // Paid for, both: sending is what payment buys. Tests about the cap attach a
+  // smaller package over this one.
+  await Promise.all([attachPackage(eventA.id, 500), attachPackage(eventB.id, 500)]);
 });
 
 const guestsUrl = (eventId: string) => `/api/events/${eventId}/guests`;

@@ -49,22 +49,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const base = browserApiBase();
 
-  const refresh = useCallback(async (): Promise<boolean> => {
-    const res = await fetch(`${base}/api/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-    });
+  /**
+   * One refresh at a time, shared by everyone who asks.
+   *
+   * Refresh tokens rotate, and presenting one that was already rotated revokes
+   * the whole session as a suspected theft. When the access token expires, a
+   * host screen fires several requests at once, every one of them gets a 401,
+   * and each used to start its own refresh with the same cookie — the first
+   * rotated it, the second presented the now-spent token and signed the host
+   * out. Callers that arrive while a refresh is in flight await that one.
+   */
+  const inflight = useRef<Promise<boolean> | null>(null);
 
-    if (!res.ok) {
-      accessToken.current = null;
-      setUser(null);
-      return false;
-    }
+  const refresh = useCallback((): Promise<boolean> => {
+    if (inflight.current) return inflight.current;
 
-    const body = await res.json();
-    accessToken.current = body.accessToken;
-    setUser(body.user);
-    return true;
+    const attempt = (async () => {
+      try {
+        const res = await fetch(`${base}/api/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+
+        if (!res.ok) {
+          accessToken.current = null;
+          setUser(null);
+          return false;
+        }
+
+        const body = await res.json();
+        accessToken.current = body.accessToken;
+        setUser(body.user);
+        return true;
+      } catch {
+        // A network blip is not a logout: keep the user, report failure.
+        return false;
+      } finally {
+        inflight.current = null;
+      }
+    })();
+
+    inflight.current = attempt;
+    return attempt;
   }, [base]);
 
   // Restore the session on first paint. Without this a reload looks like a

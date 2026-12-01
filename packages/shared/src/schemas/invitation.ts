@@ -25,3 +25,21 @@ export const bulkSendSchema = z
     path: ['guestIds'],
   });
 export type BulkSendInput = z.infer<typeof bulkSendSchema>;
+
+/**
+ * «تذكير بالمناسبة» — who a reminder goes to.
+ *
+ *   CONFIRMED — guests who said yes: «لا تنسون موعدنا».
+ *   PENDING   — sent but unanswered: a nudge to reply before the deadline.
+ *
+ * Declined guests are never in either set; reminding someone who said no is
+ * the one message a host would be embarrassed to have sent.
+ */
+export const reminderAudienceSchema = z.enum(['CONFIRMED', 'PENDING']);
+export type ReminderAudience = z.infer<typeof reminderAudienceSchema>;
+
+export const remindGuestsSchema = z.object({
+  audience: reminderAudienceSchema,
+  locale: localeParamSchema,
+});
+export type RemindGuestsInput = z.infer<typeof remindGuestsSchema>;
