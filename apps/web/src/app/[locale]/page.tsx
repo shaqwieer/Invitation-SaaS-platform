@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { contactWhatsAppLink, toArabicIndicDigits } from '@da3wa/shared';
 import { fetchBranding, fetchLegalLinks, fetchPackages } from '@/lib/api.server';
+import { ContactIcon, type ContactKind } from '@/components/ContactIcon';
 import { DemoInviteForm } from '@/components/DemoInviteForm';
 import { Logo } from '@/components/Logo';
 import { PackagePrice } from '@/components/PackagePrice';
@@ -45,7 +46,7 @@ export default async function LandingPage({ params }: { params: { locale: string
 
   // Each contact line only when the operator set it. The values are per
   // deployment (Admin → Branding), so a site that has none shows no column.
-  const contacts: { key: string; label: string; value: string; href: string }[] = [];
+  const contacts: { key: ContactKind; label: string; value: string; href: string }[] = [];
   const whatsappHref = branding.contactWhatsapp && contactWhatsAppLink(branding.contactWhatsapp);
   if (branding.contactWhatsapp && whatsappHref) {
     contacts.push({
@@ -420,12 +421,19 @@ export default async function LandingPage({ params }: { params: { locale: string
                   {...(contact.key === 'email'
                     ? {}
                     : { target: '_blank', rel: 'noopener noreferrer' })}
-                  className="flex items-baseline gap-2 text-[13.5px] text-ink-muted hover:text-ink"
+                  title={contact.label}
+                  className="group -my-1 flex items-center gap-2.5 py-1 text-[13.5px] text-ink-muted hover:text-emerald-700 focus-visible:text-emerald-700"
                 >
-                  <span className="text-[12.5px] text-ink-light">{contact.label}</span>
+                  {/* The icon replaces the word; the word stays for screen
+                      readers. Not aria-label on the link: that would replace
+                      the number too, and the number is what they came for. */}
+                  <ContactIcon kind={contact.key} />
+                  <span className="sr-only">{contact.label}</span>
                   {/* Latin digits, left to right: a number in Arabic-Indic
                       digits cannot be copied into a dialer. */}
-                  <span className="ltr-nums">{contact.value}</span>
+                  <span className="ltr-nums underline-offset-4 group-hover:underline">
+                    {contact.value}
+                  </span>
                 </a>
               ))}
             </div>
